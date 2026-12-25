@@ -137,7 +137,7 @@ Any bank of sixty-four that speaks the same dialect can be put in that folder an
 
 **Is there AI in the sound?** No. There is addition.
 
-**Does it need a big computer?** Sixteen voices use well under one per cent of one core of an ordinary processor. When nobody plays, it sleeps, and an instrument that is asleep costs nothing.
+**Does it need a big computer?** Sixteen voices use about half a per cent of one core of a recent Mac, and all sixty-four a little over one. When nobody plays, it sleeps, and an instrument that is asleep costs nothing.
 
 **Why do two low notes together sound slightly different every time?** Because the slow oscillators do not wait for you. They did not then, either.
 
