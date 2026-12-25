@@ -145,31 +145,31 @@ fields! {
     PENV_SUS = 20, 100, "Sustain", Signed(50);
     PENV_END = 21, 100, "End", Signed(50);
     VIBRATO = 22, 100, "Vibrato", Plain;
-    VIB_LEVER = 23, 100, "By lever", Plain;
+    VIB_LEVER = 23, 100, "By wheel", Plain;
     VIB_AFTER = 24, 100, "By pressure", Plain;
-    LFO1_WAVE = 25, 3, "Wave", Words(&LFO_WAVE);
+    LFO1_WAVE = 25, 3, "LFO 1", Words(&LFO_WAVE);
     LFO1_RATE = 26, 100, "Rate", Plain;
     LFO1_DELAY = 27, 100, "Delay", Plain;
     LFO1_SYNC = 28, 2, "Sync", Words(&SYNC);
-    LFO2_WAVE = 29, 3, "Wave", Words(&LFO_WAVE);
+    LFO2_WAVE = 29, 3, "LFO 2", Words(&LFO_WAVE);
     LFO2_RATE = 30, 100, "Rate", Plain;
     LFO2_DELAY = 31, 100, "Delay", Plain;
     LFO2_SYNC = 32, 1, "Sync", Words(&SYNC2);
-    LFO3_WAVE = 33, 3, "Wave", Words(&LFO_WAVE);
+    LFO3_WAVE = 33, 3, "LFO 3", Words(&LFO_WAVE);
     LFO3_RATE = 34, 100, "Rate", Plain;
     LFO3_DELAY = 35, 100, "Delay", Plain;
     LFO3_SYNC = 36, 1, "Sync", Words(&SYNC2);
-    LOW_FREQ = 37, 15, "Low", Words(&EQ_LOW);
+    LOW_FREQ = 37, 15, "Low EQ", Words(&EQ_LOW);
     LOW_GAIN = 38, 24, "Low gain", Signed(12);
-    HIGH_FREQ = 39, 21, "High", Words(&EQ_HIGH);
+    HIGH_FREQ = 39, 21, "High EQ", Words(&EQ_HIGH);
     HIGH_Q = 40, 8, "High Q", Words(&EQ_Q);
     HIGH_GAIN = 41, 24, "High gain", Signed(12);
     CHORUS = 42, 7, "Chorus", Words(&CHORUSES);
-    CHORUS_RATE = 43, 100, "Rate", Plain;
-    CHORUS_DEPTH = 44, 100, "Depth", Plain;
-    CHORUS_BALANCE = 45, 100, "Balance", Plain;
+    CHORUS_RATE = 43, 100, "Chorus rate", Plain;
+    CHORUS_DEPTH = 44, 100, "Chorus depth", Plain;
+    CHORUS_BALANCE = 45, 100, "Chorus mix", Plain;
     SOUNDING = 46, 3, "Partials", Plain;
-    BALANCE = 47, 100, "Balance", Plain;
+    BALANCE = 47, 100, "Partial balance", Plain;
 }
 
 fields! {

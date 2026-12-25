@@ -8,7 +8,7 @@ pub fn exp2(x: f32) -> f32 {
     let t = x + MAGIC;
     let f = x - (t - MAGIC);
     let scale = f32::from_bits(t.to_bits().wrapping_shl(23).wrapping_add(127 << 23));
-    let p = 1.0 + f * (0.693_147_2 + f * (0.240_226_5 + f * (0.055_504_1 + f * (0.009_618_13 + f * 0.001_333_36))));
+    let p = 1.0 + f * (std::f32::consts::LN_2 + f * (0.240_226_5 + f * (0.055_504_1 + f * (0.009_618_13 + f * 0.001_333_36))));
     p * scale
 }
 
@@ -42,7 +42,7 @@ pub fn sin_quarter(x: f32) -> f32 {
 #[inline(always)]
 fn odd(y: f32) -> f32 {
     let z = y * y;
-    y * (6.283_185_3 + z * (-41.341_7 + z * (81.605_2 + z * (-76.704_9 + z * 41.4))))
+    y * (std::f32::consts::TAU + z * (-41.341_7 + z * (81.605_2 + z * (-76.704_9 + z * 41.4))))
 }
 
 /// A level step is a sixteenth of an octave: 0.376 dB.

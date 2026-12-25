@@ -168,7 +168,7 @@ mod tests {
         for n in 0..100 {
             let w = wave(n);
             assert!(w.len.is_power_of_two() && (w.start + w.len) as usize <= WORDS, "wave {n}");
-            assert!(!w.looped || w.start % w.len == 0, "wave {n} is not aligned");
+            assert!(!w.looped || w.start.is_multiple_of(w.len), "wave {n} is not aligned");
             assert!(names.insert(name(n)), "{} twice", name(n));
             let s = &words()[w.start as usize..(w.start + w.len) as usize];
             assert!(s.iter().any(|&v| v.unsigned_abs() > 12_000), "wave {n} is nearly silent");

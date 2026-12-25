@@ -112,14 +112,6 @@ impl Output {
         self.due
     }
 
-    /// Of `frames` host samples, how many of ours in total.
-    pub fn wants(&self, frames: usize) -> usize {
-        if frames == 0 {
-            return 0;
-        }
-        if self.step > 0 { self.due + (self.place + self.step * (frames - 1)) / self.rows.len() } else { self.due + (self.drift + self.drift_step * (frames - 1) as f64) as usize }
-    }
-
     pub fn push(&mut self, l: f32, r: f32) {
         // what the output capacitors take away: everything below 20 Hz
         let mut v = [l, r];
@@ -193,25 +185,6 @@ mod tests {
             for (hz, want) in [(200.0, 0.0), (1000.0, 0.0), (3010.0, 0.42), (7990.0, 1.45), (10_990.0, 1.15)] {
                 let got = through(host, hz);
                 assert!((got - want).abs() < 0.35, "{hz} Hz at {host}: {got} dB, not {want}");
-            }
-        }
-    }
-
-    #[test]
-    fn it_asks_for_exactly_what_it_uses() {
-        for host in [44_100.0, 48_000.0, 96_000.0, 31_999.0] {
-            let mut o = Output::new(host);
-            for frames in [1, 7, 64, 511] {
-                let wants = o.wants(frames);
-                let mut n = 0;
-                for _ in 0..frames {
-                    while o.due() > 0 {
-                        o.push(0.0, 0.0);
-                        n += 1;
-                    }
-                    o.pull();
-                }
-                assert_eq!(n, wants, "{host} Hz, {frames} frames");
             }
         }
     }

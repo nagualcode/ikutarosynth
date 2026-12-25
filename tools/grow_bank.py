@@ -79,6 +79,15 @@ def pitch_of(x, fs, near):
     return float(f[np.argmax(score)])
 
 
+def drift(y, root):
+    """How far a short cut lies from the pitch it should have, as a ratio."""
+    n = 1 << 18
+    X = np.abs(np.fft.rfft(y * np.hanning(len(y)), n))
+    f = root * np.geomspace(0.915, 1.093, 1601)
+    score = sum(np.interp(f * h, np.arange(len(X)) * FS / n, X) / h**0.3 for h in range(1, 6))
+    return float(f[np.argmax(score)] / root)
+
+
 def resample(x, ratio):
     """Reads x at `ratio` input samples per output sample, band-limited."""
     n = int(len(x) / ratio)
@@ -184,7 +193,7 @@ def click(n, seed, lo, hi, ms):
     return noise(n, seed, lo, hi) * np.exp(-np.arange(n) / (FS * ms / 1000))
 
 
-def cut(lib, key, near, root, n, L, pre=0.0015, limit=20.0, keep_pitch=False, wide=True):
+def cut(lib, key, near, root, n, L, pre=0.0015, skip=0.0, keep_pitch=False):
     """A short attack out of a recording: tuned so that its fundamental `near` lands on `root`."""
     fs, x, name = L.load(lib, key)
     if keep_pitch:
@@ -193,10 +202,14 @@ def cut(lib, key, near, root, n, L, pre=0.0015, limit=20.0, keep_pitch=False, wi
     else:
         f0 = pitch_of(x, fs, near)
         ratio = root / f0 * fs / FS
-    i = max(0, onset(x, fs, -34) - int(pre * fs))
-    seg = x[i:i + int((n + 800) * ratio) + 2000]
-    y = resample(seg, ratio)
-    y = np.pad(y, (0, max(0, n - len(y))))[:n]
+    i = max(0, onset(x, fs, -34) + int((skip - pre) * fs))
+    for _ in range(3):  # the first moments of a note are rarely at the pitch it settles on
+        seg = x[i:i + int((n + 800) * ratio) + 2000]
+        y = resample(seg, ratio)
+        y = np.pad(y, (0, max(0, n - len(y))))[:n]
+        if keep_pitch:
+            break
+        ratio /= drift(y, root)
     y = signal.sosfilt(signal.butter(1, 25 / (FS / 2), "highpass", output="sos"), y)
     L.log.append((key, name, f0))
     return y
@@ -289,7 +302,7 @@ def attacks(L):
         return y * 10 ** (-3 * t / 0.42) + 0.5 * click(n, 21, 900, 6000, 1.5)
 
     def dirt(n):
-        s = string(n, 97.5, 0.11, 0.17, 3000, 3.0, seed=8) + 0.8 * string(n, 146.2, 0.11, 0.17, 3000, 3.0, seed=9) + 0.7 * string(n, 195, 0.11, 0.17, 3000, 3.0, seed=10)
+        s = string(n, 93.75, 0.11, 0.17, 3000, 3.0, seed=8) + 0.8 * string(n, 140.6, 0.11, 0.17, 3000, 3.0, seed=9) + 0.7 * string(n, 187.5, 0.11, 0.17, 3000, 3.0, seed=10)
         s = s / np.abs(s).max() * 14
         y = np.tanh(s + 0.35) - np.tanh(0.35)
         y = signal.sosfilt(signal.butter(3, 3900 / (FS / 2), output="sos"), y)
@@ -303,7 +316,7 @@ def attacks(L):
 
     def steam(n):
         t = np.arange(n) / FS
-        tone = np.sin(2 * np.pi * 503 * t) + 0.25 * np.sin(2 * np.pi * 1509 * t + 1) + 0.06 * np.sin(2 * np.pi * 2515 * t)
+        tone = np.sin(2 * np.pi * 500 * t) + 0.25 * np.sin(2 * np.pi * 1500 * t + 1) + 0.06 * np.sin(2 * np.pi * 2500 * t)
         air = signal.sosfilt(signal.butter(2, [1450 / (FS / 2), 1750 / (FS / 2)], "bandpass", output="sos"), noise(n, 33)) * 2.2
         air += signal.sosfilt(signal.butter(2, [2350 / (FS / 2), 2950 / (FS / 2)], "bandpass", output="sos"), noise(n, 34)) * 0.9
         return (tone * np.minimum(1, t / 0.018) + 0.42 * air + 0.05 * noise(n, 35, 3000)) * np.minimum(1, t / 0.008)
@@ -340,14 +353,14 @@ def attacks(L):
     S = "Struck Membranophones/"
     A = [
         ("Marimba", 4096, r(V, IDIO + "Marimba/|_C2_loud", 131, 125), (-41, -5, -21, -12, -2, -15, -21, -28, -46), (0, 0, 0, -2, -4, -6, -9, -16)),
-        ("Vibes", 4096, r(V, "Vibraphone/Hard|_B3_v3", 494, 504), (-44, -49, -41, -2, -17, -5, -17, -12, -32), (0, 0, -3, -4, -8, -14, -23, -38)),
+        ("Vibes", 4096, r(V, "Vibraphone/Hard|_B3_v3", 494, 500), (-44, -49, -41, -2, -17, -5, -17, -12, -32), (0, 0, -3, -4, -8, -14, -23, -38)),
         ("Xylo 1", 4096, r(V, "Xylophone/Hard|_G3_ff", 394, 250), (-45, -49, -12, -37, -23, -9, -1, -14, -42), (0, -10, -16, -16, -17, -20, -24, -31)),
         ("Xylo 2", 4096, r(V, "Xylophone/Hard|_C4_ff", 526, 500), (-53, -43, -40, -9, -24, -21, -1, -10, -31), (0, -7, -13, -16, -20, -26, -34, -43)),
         ("Log Bass", 8192, both(r(V, "Slit Drum/LogDrumLo_MedM_v3", None, 1, keep_pitch=True), lambda n: modes(n, [(63, .25, .5), (125, .3, .4), (190.5, 1, .45), (254, .7, .4), (317, .16, .3), (447, .16, .2)], 5), 1.1), (-31, -16, -1, -13, -15, -19, -17, -23, -33), (-2, 0, -5, -6, -8, -14, -23, -36)),
         ("Hammer", 2048, r(V, "BrakeDrum1_Hammer_v3", None, 1, keep_pitch=True), (-40, -37, -18, -15, -15, -8, -2, -11, -31), (0, -1, -1, -2, -4, -6, -8, -15)),
         ("Wood Drum", 2048, r(C, "ethnic/giant/sticks/|_fff_1", None, 1, keep_pitch=True), (-45, -39, -34, -5, -3, -10, -13, -20, -28), (-1, 0, 0, -3, -7, -9, -9, -17)),
-        ("Kalimba", 2048, r(V, "Kalimba, Kenya|_B3_k3", 493, 497), (-26, -24, -27, -7, -11, -8, -3, -11, -25), (0, -3, -7, -10, -12, -15, -15, -23)),
-        ("Pluck", 2048, r(V, "Dan Tranh/Normal/B3_ff", 487, 515), (-29, -23, -16, -6, -6, -6, -9, -10, -16), (0, -1, -7, -13, -19, -24, -30, -39)),
+        ("Kalimba", 2048, r(V, "Kalimba, Kenya|_B3_k3", 493, 500), (-26, -24, -27, -7, -11, -8, -3, -11, -25), (0, -3, -7, -10, -12, -15, -15, -23)),
+        ("Pluck", 2048, r(V, "Dan Tranh/Normal/B3_ff", 487, 500), (-29, -23, -16, -6, -6, -6, -9, -10, -16), (0, -1, -7, -13, -19, -24, -30, -39)),
         ("Chink", 2048, r(V, "triangle1_hit_mp_muted1", None, 1, keep_pitch=True), (-40, -36, -30, -20, -12, -8, -4, -6, -13), (0, -4, -8, -12, -15, -18, -22, -30)),
         ("Agogo", 2048, r(V, "Agogo Bells/Agogo_Low_v2", 1046, 1000), (-44, -38, -28, -16, -3, -6, -9, -14, -22), (0, -2, -5, -7, -9, -12, -16, -24)),
         ("Triangle", 4096, r(V, "triangle1_hit_mf_pt2", None, 1, keep_pitch=True), (-50, -46, -40, -28, -18, -9, -5, -3, -9), (0, -2, -3, -4, -5, -7, -11, -20)),
@@ -365,11 +378,11 @@ def attacks(L):
         ("E. Guitar 1", 4096, egtr(125, 24), (-37, -25, -35, -18, -17, -12, -1, -10, -32), (-3, 0, -3, -3, -8, -9, -19, -41)),
         ("E. Guitar 2", 4096, egtr(250, 25), (-46, -39, -24, -6, -9, -12, -3, -13, -42), (-4, 0, -4, -5, -8, -14, -20, -31)),
         ("Dirt", 4096, dirt, (-34, -16, -4, -6, -12, -9, -11, -35, -58), (-5, 0, -1, -3, -3, -6, -15, -26)),
-        ("Pick Bass", 4096, bass("pick", 62.6, 27), (-11, -4, -6, -9, -12, -15, -23, -37, -56), (-2, -1, 0, 0, -1, -3, -8, -16)),
-        ("Pop Bass", 4096, bass("pop", 62.7, 28), (-7, -8, -5, -18, -17, -9, -9, -19, -38), (0, -4, -4, -4, -5, -8, -12, -21)),
-        ("Thump", 4096, bass("thump", 124.6, 29), (-25, -5, -9, -3, -18, -20, -15, -21, -37), (0, 0, 0, 0, -1, -4, -8, -15)),
-        ("Upright", 4096, r(C, "Solo Contrabass/Pizz|_C#2_|v1_rr1", 139, 124), (-29, -2, -6, -18, -18, -29, -41, -49, -54), (-12, -7, -1, 0, -2, -7, -12, -20)),
-        ("Clarinet", 4096, r(C, "Clarinet/stac|_A#3_v2_rr1", 465, 498), (-60, -55, -53, -3, -31, -3, -15, -37, -56), (-19, -4, 0, 0, -1, -3, -7, -15)),
+        ("Pick Bass", 4096, bass("pick", 62.5, 27), (-11, -4, -6, -9, -12, -15, -23, -37, -56), (-2, -1, 0, 0, -1, -3, -8, -16)),
+        ("Pop Bass", 4096, bass("pop", 62.5, 28), (-7, -8, -5, -18, -17, -9, -9, -19, -38), (0, -4, -4, -4, -5, -8, -12, -21)),
+        ("Thump", 4096, bass("thump", 125, 29), (-25, -5, -9, -3, -18, -20, -15, -21, -37), (0, 0, 0, 0, -1, -4, -8, -15)),
+        ("Upright", 4096, r(C, "Solo Contrabass/Pizz|_A1_|v1_rr1", 110, 119.4), (-29, -2, -6, -18, -18, -29, -41, -49, -54), (-12, -7, -1, 0, -2, -7, -12, -20)),
+        ("Clarinet", 4096, r(C, "Clarinet/stac|_A#3_v2_rr1", 465, 500), (-60, -55, -53, -3, -31, -3, -15, -37, -56), (-19, -4, 0, 0, -1, -3, -7, -15)),
         ("Breath", 4096, breath, (-50, -46, -36, -20, -4, -7, -8, -12, -20), (-3, 0, 0, -1, -2, -4, -8, -17)),
         ("Steam", 4096, steam, (-56, -51, -34, -1, -9, -11, -21, -32, -42), (-7, -1, 0, 0, -1, -3, -8, -18)),
         ("Flute High", 4096, r(C, "Flute/stac|_C5_v2_rr1", 1050, 1000), (-55, -48, -38, -24, -1, -10, -18, -26, -38), (-8, -1, 0, -1, -2, -4, -8, -17)),
@@ -377,8 +390,8 @@ def attacks(L):
         ("Guiro", 2048, r(V, "Guiro/Guiro_Hit_rr1", None, 1, keep_pitch=True), (-50, -44, -34, -20, -8, -5, -5, -9, -16), (-3, -1, 0, 0, -2, -4, -8, -18)),
         ("Bamboo Flute", 2048, r(V, "Baroque Alto Recorder/Staccato|_C5_rr1", 1046, 1000), (-55, -48, -36, -16, -1, -12, -12, -18, -28), (-6, 0, 0, -1, -2, -3, -6, -15)),
         ("Harmonics", 4096, harmo, (-54, -48, -36, -2, -7, -10, -17, -26, -40), (0, 0, -1, -2, -3, -5, -10, -19)),
-        ("Lips 1", 2048, r(C, "OldTrombone/Buzz|_C2_v2", 131, 125), (-51, -34, -13, -11, -1, -11, -29, -40, -54), (-3, 0, 0, 0, -1, -2, -5, -14)),
-        ("Lips 2", 2048, r(C, "OldTrombone/Buzz|_A#2_v2", 233, 250), (-54, -44, -22, -9, -3, -6, -24, -36, -50), (-3, 0, 0, 0, -1, -2, -5, -14)),
+        ("Lips 1", 2048, r(C, "OldTrombone/Buzz|_C2_v2", 131, 125, skip=0.2), (-51, -34, -13, -11, -1, -11, -29, -40, -54), (-3, 0, 0, 0, -1, -2, -5, -14)),
+        ("Lips 2", 2048, r(C, "OldTrombone/Buzz|_A#2_v2", 233, 250, skip=0.2), (-54, -44, -22, -9, -3, -6, -24, -36, -50), (-3, 0, 0, 0, -1, -2, -5, -14)),
         ("Trumpet", 4096, r(C, "Trumpet/stac|_A#3_v3_rr1", 466, 500), (-55, -48, -36, -8, -5, -5, -10, -20, -34), (-5, 0, 0, -1, -2, -4, -8, -17)),
         ("Trombones", 4096, r(C, "Tenor Trombone/stac|_A#2_v4_rr1", 233, 250), (-52, -38, -10, -7, -5, -7, -13, -24, -40), (-6, -1, 0, 0, -1, -3, -8, -17)),
         ("Contrabass", 4096, r(C, "Solo Contrabass/Spic|_C1_v3_rr1", 65.4, 62.5), (-16, -8, -5, -6, -8, -12, -18, -26, -40), (-5, -1, 0, 0, -1, -3, -8, -17)),

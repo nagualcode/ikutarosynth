@@ -1,0 +1,21 @@
+[vendor]
+name = "Jardim Sonoro"
+id = "com.jardimsonoro"
+url = "https://github.com/nagualcode/ikutarosynth"
+au_manufacturer = "JdSn"
+
+[[plugin]]
+name = "Ikutaro Synth"
+bundle_id = "ikutaro-synth"
+crate = "ikutaro_synth"
+category = "instrument"
+description = """
+A short true attack, a long imagined tail. Four partials, two tones, one \
+hundred small memories, and a hundred and twenty-eight sounds that seem to \
+have been on the radio once.
+"""
+fourcc = "Ikut"
+au3_subtype = "IkuX"
+au_tag = "Synthesizer"
+vst3_subcategory = "Synth"
+au3_name = "Ikutaro Synth (AUv3)"

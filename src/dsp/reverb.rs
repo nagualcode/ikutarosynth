@@ -126,6 +126,36 @@ const SPACES: [Space; 32] = [
     room(16.0, 0.045, 2011.0, 1.103, 2400.0, [1429.0, 907.0, 443.0, 157.0], 0.74, 800.0, 0.97, 0.3, 0.17),
 ];
 
+/// How loud a space still is between `from` and `to` seconds after a click, 0 to 1. For the eye.
+pub fn trace(kind: u8, from: f32, to: f32) -> f32 {
+    match SPACES[kind as usize % 32] {
+        Space::Room(r) => {
+            let t = from - r.lead / RATE;
+            if to <= r.lead / RATE { 0.0 } else { 10f32.powf(-1.5 * t.max(0.0) / r.decay) }
+        }
+        Space::Echo { first, second, across, back } => {
+            let (mut t, mut g, mut top) = (first / 1000.0, 1.0f32, 0.0f32);
+            while t < to && g > 0.01 {
+                for (t, g) in [(t, g), (t + second / 1000.0, g * across)] {
+                    if (from..to).contains(&t) {
+                        top = top.max(g.sqrt());
+                    }
+                }
+                t += (first + if second > 5.0 { second } else { 0.0 }) / 1000.0;
+                g *= back;
+            }
+            top
+        }
+        Space::Gate { ms, slope, .. } => {
+            if from * 1000.0 > ms {
+                0.0
+            } else {
+                10f32.powf(slope.abs().min(24.0) * if slope > 0.0 { from * 1000.0 / ms - 1.0 } else { -from * 1000.0 / ms } / 40.0)
+            }
+        }
+    }
+}
+
 /// The early reflections: when (of the first one's time), how loud, and on which side.
 const REFLECTIONS: [(f32, f32, usize); 9] =
     [(1.0, 0.104, 0), (1.0, 0.103, 1), (1.129, 0.144, 0), (1.893, 0.14, 1), (2.683, -0.139, 0), (2.9, 0.054, 1), (3.94, -0.108, 0), (5.027, -0.132, 1), (5.381, -0.13, 0)];

@@ -1,0 +1,128 @@
+Icons|Glass Kingdom|a soft bed under breaking glass; every ballad of 1987 begins here
+Icons|Machine Rain Dance|hold a low note: the machines dance by themselves
+Icons|Sail Away Pizz|a harbour of plucked strings, turned up to the Orinoco
+Icons|Say So Stabs|short, wide and gone; play it like a drum
+Icons|Opening Credits|the curtain, a fifth, and the longest filter in town
+Icons|Violet Pulse|a pad with a heartbeat, in purple
+Icons|Mirror Glance|strike, and a second later the room answers
+Icons|Two Hearts Pad|warm below, silver above, and slow dancing between
+Icons|All Right Choir|a choir that never existed, singing a vowel that does not either
+Icons|Heart Horns 87|tell them with stabs: tight, tuned and slightly rude
+Icons|Final Glass|somewhere no choir has gone before
+Icons|Yellow Cloud Ahs|three notes and the clouds part
+Icons|Coco Calliope|a steam organ on a beach holiday
+Icons|China Tines|little hammers on something expensive
+Icons|Nylon Evening|a guitar on the balcony, strings behind the shutters
+Icons|Mirador Bamboo|breath first, note second, silence third
+Keys|Breakaway Pipes|drawbars, a click and a cabinet with loose screws
+Keys|Fine Line Rotor|an organ walking slowly round its own speaker
+Keys|Caped Marimba|wood by night, with a purple lining
+Keys|Father Piano|half of it is a piano, and nobody asks about the other half
+Keys|Remember Flutes|part flute, part brass, all shoulder pads
+Keys|Pacific Warm|a state of strings, sixth floor, windows open
+Keys|Faith in Pipes|one long chord before the guitar comes in
+Keys|Cathedral Dust|full organ, cold stone, seven seconds of it
+Keys|Eighties E-Piano|the ballad button
+Keys|Velvet Suitcase|two speakers taking turns
+Keys|Clavier Funk|left hand mutes, right hand misbehaves
+Keys|Baroque Stab|powdered wig, power supply
+Keys|Grand Illusion|nine feet of piano in six kilobytes
+Keys|Honky Saloon|the piano player is doing his best
+Keys|Musette Corner|accordion, red wine, rain on the awning
+Keys|Jazz Drawbars|eight-eight-eight, and a hint of percussion
+Bells|Gamelan Moon|tuned to an island, not to a piano
+Bells|Tubular Dusk|long tubes, long shadows
+Bells|Music Box Attic|wind it twice and wait
+Bells|Crystal Rain|each drop with its own small echo
+Bells|Kalimba Lagoon|thumbs, tin and still water
+Bells|Vibra Lounge|motor on, lights low
+Bells|Steel Drum Bay|tuned oil, warm sand
+Bells|Temple Bowl|once round the rim is enough
+Bells|Ice Celesta|for a ballet with a refrigerator in it
+Bells|Toy Glock|found under the sofa, still in tune
+Bells|Metal Harp Tree|shake gently before the refrain
+Bells|Paper Lantern|a bell with a silk thread through it
+Bells|Mallet Forest|rosewood, fog and a patient echo
+Bells|Wine Glass Pad|wet finger, thin rim, no cheese
+Bells|Digital Chime|good morning in four partials
+Bells|Bell Tower Fog|one o'clock, or perhaps thirteen
+Strings|Arco Ensemble|forty bows and one breath
+Strings|Silk Strings|soft enough to fold
+Strings|Fast Bows|sixteenths welcome
+Strings|Planet Strings|eight voices, one very large sky
+Strings|Legato Velvet|a line for the left hand of the conductor
+Strings|Chamber Four|two violins, a viola, a cello, no conductor
+Strings|Octave Strings|disco, but the good year
+Strings|Solo Cello|one chair, one light
+Strings|Tremolo Bows|something is behind the door
+Strings|Pizz Quartet|tiptoe
+Strings|Horns n Strings|the last reel
+Strings|Low Strings|the floor of the orchestra
+Strings|Phased Violins|Paris, a loft, four slow phasers
+Strings|String Machine|a rainbow in a wooden box
+Strings|Epic Swell|keep holding, it is still coming
+Strings|Harp n Strings|a door made of notes
+Pads|Warm Blanket|two saws, a slow hand on the filter, nothing to prove
+Pads|Breathing Space|in for four, out for six
+Pads|Northern Lights|green, slow, and higher than one thinks
+Pads|Ooh Chorale|humming in the next room
+Pads|Monks at Dawn|low vowels, thick walls
+Pads|Airy Fifths|one key, two notes, plenty of sky
+Pads|Slow Tide|the filter comes in twice a day
+Pads|Glass Choir|they breathe out snow
+Pads|Future Memory|tomorrow as it looked in 1988
+Pads|Dimension Pad|does not move, only widens
+Pads|Halo|mostly light
+Pads|Velvet PWM|a pulse that cannot decide how wide it is
+Pads|Angel Breath|half voice, half air
+Pads|Sweep City|lean on one low chord and count the street lamps
+Pads|Resonant Cave|water, stone, whistle
+Pads|New Age Dawn|a mountain, a cassette, a healthy margin
+Winds & Leads|Golden Brass|polished on the inside too
+Winds & Leads|Soft Horns|from the back of the hall
+Winds & Leads|Jump Brass|might as well
+Winds & Leads|Solo Trumpet|over the rooftops
+Winds & Leads|Bones Choir|slides down, bells up
+Winds & Leads|Night Section|two saxes, two trumpets, one taxi
+Winds & Leads|Tenor Smoke|last set, second chorus
+Winds & Leads|Concert Flute|silver, and a little proud of it
+Winds & Leads|Andes Pipes|very high, very thin air
+Winds & Leads|Ocarina Boy|the tune that opens the door
+Winds & Leads|Clarinet Night|odd harmonics, even temper
+Winds & Leads|Harmonica Road|dust included
+Winds & Leads|Pressure Lead|lean on the key and it answers
+Winds & Leads|Square Lead|hollow, friendly, slightly smug
+Winds & Leads|Ring Lead|two oscillators in a small argument
+Winds & Leads|Whistle Blower|knows something, says it in a high voice
+Plucks|Slap Street|thumb on the left, pop on the right
+Plucks|Fretless Moon|no frets, no hurry
+Plucks|Pick Bass 86|eighth notes until the sun comes up
+Plucks|Synth Bass One|the drum machine's best friend
+Plucks|Rubber Bass|bounces off the kick
+Plucks|Acid Ghost|a silver box dreaming of a bigger one
+Plucks|Upright Walk|four to the bar, hat on
+Plucks|Digital Bass|a ruler on the edge of a very expensive desk
+Plucks|Jazz Guitar Duo|two hollow bodies, one full glass
+Plucks|Clean Chorus Gtr|single coils in the rain
+Plucks|Muted Funk|right hand does the talking
+Plucks|Dirty Power|one finger, one stack, no neighbours
+Plucks|Koto Garden|raked gravel, thirteen strings
+Plucks|Sitar Haze|the drone was here before you
+Plucks|Nylon Duet|one plays, one listens
+Plucks|Harp Angel|has practised for several centuries
+Motion|Revolution Works|a factory that has learned to dance
+Motion|Skitter Machine|insects with a union
+Motion|Detective Groove|the lift, the corridor, room 41
+Motion|Village Session|everybody brought something to hit
+Motion|Intruder|do not hold for too long
+Motion|Nightmare Door|it was open when I got here
+Motion|Rain on Tin|a roof in November
+Motion|Helicopter Dream|circling since 1979
+Motion|Space Station|everything is normal, repeats the computer
+Motion|Alien Radio|reception is better near the window
+Motion|Train to Nowhere|second class, window seat
+Motion|Ocean Sigh|takes its time, being an ocean
+Motion|Echo Lattice|play one note, get a neighbourhood
+Motion|Bass n Keys|left hand walks, right hand sings
+Motion|Bass n Strings|a whole ballad under two hands
+Motion|The Long Goodbye|press once, leave the room

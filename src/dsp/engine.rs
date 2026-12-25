@@ -112,6 +112,10 @@ pub struct Engine {
     order: u32,
     reverb: Reverb,
     output: Output,
+    /// A block that has been made, and how much of it has gone out. A key pressed in the middle of one sounds from the same
+    /// place of the next: always one millisecond late, whatever the size of the host's buffers.
+    ready: [Buf; 2],
+    gone: usize,
     mix: Mix,
     goal: Mix,
     pedal: bool,
@@ -142,6 +146,8 @@ impl Engine {
             order: 0,
             reverb: Reverb::default(),
             output: Output::new(host),
+            ready: [[0.0; BLOCK]; 2],
+            gone: BLOCK,
             mix: Mix::default(),
             goal: Mix::default(),
             pedal: false,
@@ -157,6 +163,7 @@ impl Engine {
         };
         e.load(&Patch::blank());
         e.mix = e.goal;
+        e.asleep = true;
         e
     }
 
@@ -235,14 +242,14 @@ impl Engine {
         self.wake();
         let mode = self.at(t::KEY_MODE);
         if self.settings.chase && mode < 2 {
-            self.begin(0, key, velocity, false, 0);
+            self.begin(0, key, velocity, false, self.gone);
             self.chase(key, velocity, true, 1);
             return;
         }
         let (sides, solo) = self.route(channel, key);
         for half in 0..2 {
             if sides[half] {
-                let late = if sides == [true, true] && half == 1 { LOWER_LATE } else { 0 };
+                let late = self.gone + if sides == [true, true] && half == 1 { LOWER_LATE } else { 0 };
                 self.begin(half, key, velocity, solo[half], late);
             }
         }
@@ -397,8 +404,11 @@ impl Engine {
         }
         self.reverb.clear();
         self.output.clear();
+        self.gone = BLOCK;
         self.sounding = [0; 2];
         self.now = 0.0;
+        self.asleep = true;
+        self.quiet = 0;
     }
 
     fn wake(&mut self) {
@@ -570,49 +580,40 @@ impl Engine {
             self.quiet = 0;
         } else {
             self.quiet += len;
-            if self.quiet > 16_000 {
-                self.asleep = true;
-                self.output.clear();
-            }
+            self.asleep = self.quiet > 16_000;
         }
     }
 
     /// Any number of host samples.
     pub fn render(&mut self, left: &mut [f32], right: &mut [f32]) {
-        let frames = left.len();
-        let mut done = 0;
-        while done < frames {
-            if self.asleep {
-                if self.waiting.is_none() {
-                    left[done..].fill(0.0);
-                    right[done..].fill(0.0);
-                    return;
+        for k in 0..left.len() {
+            for _ in 0..self.output.due() {
+                if self.gone == BLOCK {
+                    if self.asleep {
+                        if self.waiting.is_none() {
+                            self.output.clear();
+                            left[k..].fill(0.0);
+                            right[k..].fill(0.0);
+                            return;
+                        }
+                        self.wake();
+                    }
+                    let mut ready = self.ready;
+                    let [a, b] = &mut ready;
+                    self.block(a, b);
+                    self.ready = ready;
+                    self.gone = 0;
                 }
-                self.wake();
+                self.output.push(self.ready[0][self.gone], self.ready[1][self.gone]);
+                self.gone += 1;
             }
-            let mut chunk = (frames - done).min(BLOCK * 8);
-            while self.output.wants(chunk) > BLOCK {
-                chunk -= (chunk / 8).max(1);
-            }
-            let need = self.output.wants(chunk);
-            let (mut a, mut b) = ([0.0; BLOCK], [0.0; BLOCK]);
-            if need > 0 {
-                self.block(&mut a[..need], &mut b[..need]);
-            }
-            let mut at = 0;
-            for k in done..done + chunk {
-                for _ in 0..self.output.due() {
-                    self.output.push(a[at], b[at]);
-                    at += 1;
-                }
-                (left[k], right[k]) = self.output.pull();
-            }
-            done += chunk;
+            (left[k], right[k]) = self.output.pull();
         }
     }
 
-    /// Straight from the engine at 32 kHz, for measuring.
+    /// Straight from the engine at 32 kHz, in whole blocks, for measuring.
     pub fn render_raw(&mut self, left: &mut [f32], right: &mut [f32]) {
+        self.gone = 0;
         for (a, b) in left.chunks_mut(BLOCK).zip(right.chunks_mut(BLOCK)) {
             if self.asleep {
                 self.wake();

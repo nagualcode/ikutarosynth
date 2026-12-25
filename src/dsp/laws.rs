@@ -110,6 +110,6 @@ pub fn phase_step(pitch: i32) -> f32 {
     let place = ((v >> 3) & 511) as f32;
     let at = |p: f32| 4096.0 * (p / 512.0).exp2();
     let base = at(place).round() as i32;
-    let rise = (at(place + 1.0) - at(place)).round() as i32 * (v & 7) >> 3;
+    let rise = ((at(place + 1.0) - at(place)).round() as i32 * (v & 7)) >> 3;
     (((base + rise) << octave) >> 9) as f32
 }
