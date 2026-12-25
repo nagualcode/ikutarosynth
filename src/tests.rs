@@ -649,25 +649,118 @@ fn screenshots() {
     shoot(&format!("{out}/naming.png"), window(&|d| d.naming = Some("Mine".into())), &params, w, h, 1.0);
 }
 
-/// How fast it is. `cargo test --release --lib cost -- --ignored --nocapture`
+/// How fast it is, in percent of one core of the machine this runs on.
+/// `cargo test --release --lib cost_of -- --ignored --nocapture --test-threads 1`
 #[test]
 #[ignore = "a measurement"]
-fn cost() {
+fn cost_of_playing() {
     let _ftz = denormals::NoDenormals::new();
     let fs = 48_000.0;
-    for (name, keys, voices) in [("Glass Kingdom", 8, 32), ("Machine Rain Dance", 8, 32), ("Two Hearts Pad", 8, 32), ("Two Hearts Pad", 32, 64)] {
+    let best = |e: &mut Engine| {
+        let (mut l, mut r) = ([0.0f32; 128], [0.0f32; 128]);
+        let mut best = f64::MAX;
+        for _ in 0..80 {
+            if e.is_asleep() {
+                break;
+            }
+            let t0 = std::time::Instant::now();
+            for _ in 0..30 {
+                e.render(&mut l, &mut r);
+                std::hint::black_box((&l, &r));
+            }
+            if !e.is_asleep() {
+                best = best.min(t0.elapsed().as_secs_f64() / 0.08);
+            }
+        }
+        100.0 * best
+    };
+    // two tones of drawn waves, two tones of remembered ones, and the most there can be
+    for (name, keys, voices) in
+        [("Glass Kingdom", 0, 32), ("Glass Kingdom", 8, 32), ("Opening Credits", 8, 32), ("Cathedral Dust", 8, 32), ("Machine Rain Dance", 8, 32), ("Two Hearts Pad", 32, 64)]
+    {
         let mut e = with(fs, sound(name));
         e.settings.voices = voices;
+        e.pedal(true);
         for i in 0..keys {
             e.note_on(0, 36 + i * 2, 100);
         }
-        render(&mut e, fs, 0.2);
-        let mut best = f64::MAX;
-        for _ in 0..8 {
-            let t0 = std::time::Instant::now();
-            std::hint::black_box(render(&mut e, fs, 0.25));
-            best = best.min(t0.elapsed().as_secs_f64() / 0.25);
+        if keys == 0 {
+            // the last of a chord: only the space is still at work
+            e.note_on(0, 60, 100);
+            render(&mut e, fs, 0.1);
+            e.pedal(false);
+            e.note_off(0, 60);
+            while e.sounding != [0, 0] {
+                render(&mut e, fs, 0.05);
+            }
+        } else {
+            render(&mut e, fs, 0.2);
         }
-        println!("{name}, {} voices: {:.2} % of one core", e.sounding[0] + e.sounding[1], 100.0 * best);
+        println!("{name}, {} voices: {:.2} % of one core", e.sounding[0] + e.sounding[1], best(&mut e));
+    }
+    println!("an engine: {} kB", (size_of::<Engine>() + heap_of(&with(fs, sound("Glass Kingdom")))) / 1024);
+}
+
+/// What an engine keeps on the heap.
+fn heap_of(e: &Engine) -> usize {
+    e.heap()
+}
+
+/// The same for the parts that cost what they cost however many keys are down.
+#[test]
+#[ignore = "a measurement"]
+fn cost_of_the_parts() {
+    use crate::dsp::{chorus::Chorus, eq::Eq, output::Output, partial::BLOCK, reverb::Reverb};
+    let _ftz = denormals::NoDenormals::new();
+    let time = |what: &str, f: &mut dyn FnMut()| {
+        let mut best = f64::MAX;
+        for _ in 0..60 {
+            let t0 = std::time::Instant::now();
+            // a tenth of a second
+            for _ in 0..100 {
+                f();
+            }
+            best = best.min(t0.elapsed().as_secs_f64() / 0.1);
+        }
+        println!("{what}: {:.3} % of one core", 100.0 * best);
+    };
+    let mut x = [0.0f32; BLOCK];
+    for (i, v) in x.iter_mut().enumerate() {
+        *v = 0.1 * (i as f32 * 0.7).sin();
+    }
+    for kind in [0u8, 5, 11, 14, 27] {
+        let mut r = Reverb::default();
+        r.jump(kind);
+        time(&format!("space {}", kind + 1), &mut || {
+            let (mut a, mut b) = ([0.0; BLOCK], [0.0; BLOCK]);
+            r.run(&x, 1.0, &mut a, &mut b);
+            std::hint::black_box((a, b));
+        });
+    }
+    for kind in [0u8, 1, 7] {
+        let mut c = Chorus::new(false);
+        c.set([kind, 50, 50]);
+        time(&format!("chorus {}", kind + 1), &mut || {
+            let (mut a, mut b) = ([0.0; BLOCK], [0.0; BLOCK]);
+            c.run(&x, 0.5, &mut a, &mut b);
+            std::hint::black_box((a, b));
+        });
+    }
+    let mut e = Eq::default();
+    e.set([5, 15, 16, 1, 15]);
+    time("equalizer", &mut || {
+        let mut y = x;
+        e.run(&mut y);
+        std::hint::black_box(y);
+    });
+    for fs in [44_100.0, 48_000.0, 96_000.0] {
+        let mut o = Output::new(fs);
+        time(&format!("output at {fs}"), &mut || {
+            let (mut l, mut r) = ([0.0f32; 128], [0.0f32; 128]);
+            while o.pull(&mut l, &mut r) > 0 {
+                std::hint::black_box((&l, &r));
+            }
+            o.feed(&x, &x);
+        });
     }
 }

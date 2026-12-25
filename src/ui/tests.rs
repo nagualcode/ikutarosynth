@@ -234,9 +234,9 @@ fn every_value_has_a_place() {
             (h.desk.page, h.desk.focus) = (Page::Edit, focus);
             h.frame(vec![]);
             // the values stand wide apart; the corners of the envelopes have to be looked for
-            for (top, dx, dy) in [(150.0, 61.0, 21.0), (330.0, 14.0, 14.0)] {
+            for (top, dx, dy) in [(150.0, 61.0, 21.0), (330.0, 16.0, 16.0)] {
                 let mut y = top;
-                while y < if top > 200.0 && focus % 3 == 2 { top } else { SIZE.1 } {
+                while y < SIZE.1 {
                     let mut x = 20.0;
                     while x < SIZE.0 {
                         if top < 200.0 || h.corner_at(pos2(x, y)) {

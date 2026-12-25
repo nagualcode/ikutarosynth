@@ -5,10 +5,14 @@
 //! nothing but the quarters is left and the wave is a sine. Resonance is a decaying sine that starts at each edge, at the
 //! frequency of the edge itself. A sawtooth is the pulse multiplied by the cosine of its own phase. All of it is a closed
 //! formula of the phase, so every sample can be computed on its own, several at a time.
+//!
+//! Everything the formula takes as a power of two (level, cutoff, width) moves in a straight line before it becomes one. A
+//! straight line in the exponent is a constant ratio from one sample to the next, so the power is worked out at the two
+//! ends of a block only, and in between it is multiplied.
 
-use super::math::{cos_turn, exp2, fract, sin_quarter, sin_turn};
+use super::math::{exp2, exp2_rough, int, mla, odd, sin_quarter};
 
-/// The longest stretch computed in one go: a millisecond.
+/// The stretch computed in one go: a millisecond.
 pub const BLOCK: usize = 32;
 pub type Buf = [f32; BLOCK];
 
@@ -67,33 +71,64 @@ pub struct Shape {
 
 /// The smallest step of the original converters, relative to full scale.
 pub const GRAIN: f32 = 8192.0;
+/// Below this level nothing is left of a wave once it has been cut down to those steps, however hard it rings.
+pub const FAINT: f32 = 24.0;
 
-/// Fills `out` (up to `BLOCK` samples) with the wave.
+/// `from`, and then each number the one before it times `ratio`.
+#[inline(always)]
+fn geometric(from: f32, ratio: f32) -> Buf {
+    const LANES: usize = 8;
+    let mut lane = [from; LANES];
+    for i in 1..LANES {
+        lane[i] = lane[i - 1] * ratio;
+    }
+    let far = {
+        let two = ratio * ratio;
+        let four = two * two;
+        four * four
+    };
+    let mut out = [0.0; BLOCK];
+    for piece in out.chunks_exact_mut(LANES) {
+        for (o, l) in piece.iter_mut().zip(&mut lane) {
+            *o = *l;
+            *l *= far;
+        }
+    }
+    out
+}
+
+/// Fills `out` with the wave. The lines of `s` run over the first `n` samples and go on as they were after that.
 #[inline(never)]
-pub fn wave(out: &mut [f32], s: &Shape, grain: bool) {
+pub fn wave(out: &mut Buf, s: &Shape, n: usize, grain: bool) {
     // Two decisions are taken outside the loop, so that the loop itself has none.
     match (s.saw, grain) {
-        (true, true) => draw::<true, true>(out, s),
-        (true, false) => draw::<true, false>(out, s),
-        (false, true) => draw::<false, true>(out, s),
-        (false, false) => draw::<false, false>(out, s),
+        (true, true) => draw::<true, true>(out, s, n),
+        (true, false) => draw::<true, false>(out, s, n),
+        (false, true) => draw::<false, true>(out, s, n),
+        (false, false) => draw::<false, false>(out, s, n),
     }
 }
 
 #[inline(always)]
-fn draw<const SAW: bool, const GRAINY: bool>(out: &mut [f32], s: &Shape) {
-    let n = out.len().min(BLOCK);
+fn draw<const SAW: bool, const GRAINY: bool>(out: &mut Buf, s: &Shape, n: usize) {
     let per = 1.0 / n.max(1) as f32;
-    let slope = |l: Line| (l.to - l.from) * per;
-    let (dl, dc, dw) = (slope(s.level) / 16.0, slope(s.cutoff), slope(s.width));
-    let l0 = s.level.from / 16.0 - 16.0;
     let Resonance { gain, decay } = s.resonance;
-    for (o, &t) in out[..n].iter_mut().zip(&RAMP[..n]) {
-        let th = fract(s.phase + s.step * t);
-        let cut = s.cutoff.from + dc * t;
-        let x = cut.clamp(0.0, 6.999);
-        let k = 4.0 * exp2(x);
-        let d = 0.5 * exp2(-(s.width.from + dw * t).clamp(0.0, x));
+    let along = |l: Line, scale: f32, less: f32| geometric(exp2(l.from * scale - less), if l.from == l.to { 1.0 } else { exp2((l.to - l.from) * per * scale) });
+    let levels = along(Line { from: s.level.from.max(0.0), to: s.level.to.max(0.0) }, 1.0 / 16.0, 16.0);
+    let quarters = along(s.cutoff, 1.0, -2.0);
+    let widths = along(Line { from: s.width.from.max(0.0), to: s.width.to.max(0.0) }, -1.0, 1.0);
+    // the first stretch is never shorter than its two quarters
+    let shortest = along(s.cutoff, -1.0, 1.0);
+    let (cut, slope) = (s.cutoff.from, (s.cutoff.to - s.cutoff.from) * per);
+    for i in 0..BLOCK {
+        let t = RAMP[i];
+        // below its own pitch a sine can only get quieter: 12 dB per octave
+        let under = (quarters[i] * 0.25).min(1.0);
+        let g = levels[i] * (under * under);
+        let k = quarters[i].clamp(4.0, 511.6);
+        let d = widths[i].max(shortest[i]).min(0.5);
+        let th = mla(s.step, t, s.phase);
+        let th = th - int(th) as f32;
         // which of the two stretches: where it began, where it ends, its sign
         let second = th >= d;
         let (a, b, sign, fall) = if second { (d, 1.0, -1.0, decay[1]) } else { (0.0, d, 1.0, decay[0]) };
@@ -101,20 +136,22 @@ fn draw<const SAW: bool, const GRAINY: bool>(out: &mut [f32], s: &Shape) {
         let v = ((b - th) * k).min(1.0);
         let edge = sin_quarter(u.min(v));
         // the ring that the edge at `a` sets off, held back where the next edge begins
-        let r = sin_turn(u * 0.25);
+        let w = mla(u, 0.25, 0.25);
+        let r = odd(0.25 - (w - int(w) as f32 - 0.5).abs());
         let r = if u < 1.0 { r * r } else { r };
         let hush = sin_quarter(v);
-        let ring = gain * sin_quarter(x.min(1.0)) * r * hush * hush * exp2((u * fall).max(-40.0));
-        let mut y = sign * (edge + ring);
+        // a sine has no edges, and nothing to ring
+        let strong = gain * sin_quarter(mla(slope, t, cut).clamp(0.0, 1.0));
+        let y = mla(strong * r * (hush * hush), exp2_rough((u * fall).max(-40.0)), edge);
+        let mut y = sign * y * g;
         if SAW {
-            y *= cos_turn(th);
+            // the cosine of the phase
+            y *= odd((th - 0.5).abs() - 0.25);
         }
-        // below its own pitch a sine can only get quieter: 12 dB per octave
-        y *= exp2((l0 + dl * t).max(-16.0) + 2.0 * cut.min(0.0));
         if GRAINY {
-            y = ((y * GRAIN) as i32) as f32 / GRAIN;
+            y = int(y * GRAIN) as f32 / GRAIN;
         }
-        *o = y;
+        out[i] = y;
     }
 }
 
@@ -126,51 +163,125 @@ pub struct Reader {
 }
 
 impl Reader {
-    /// Reads `out.len()` samples `step` words apart. Returns false once a wave that is not looped has ended.
-    #[inline(never)]
-    pub fn read(&mut self, out: &mut [f32], mem: &[i16; super::waves::WORDS], w: super::waves::Wave, step: f32, level: Line, grain: bool) -> bool {
+    /// Moves on by `n` samples without reading any.
+    pub fn skip(&mut self, n: usize, w: super::waves::Wave, step: f32) -> bool {
         let step = (step as f64 * 4_294_967_296.0) as u64;
-        let mask = w.len - 1;
-        let n = out.len();
-        let (mut g, end) = (exp2(level.from / 16.0 - 16.0), exp2(level.to / 16.0 - 16.0));
-        // Within a millisecond the level's curve is a constant ratio per sample.
-        let ratio = if g > 0.0 && n > 0 { ((level.to - level.from) / (16.0 * n as f32)).exp2() } else { 1.0 };
-        let mut at = self.at;
-        let mut alive = true;
-        for o in out.iter_mut() {
-            let i = (at >> 32) as u32;
-            let y = if !w.looped && i >= w.len {
-                alive = false;
-                0.0
-            } else {
-                let here = mem[(w.start + (i & mask)) as usize] as f32;
-                let next = if !w.looped && i + 1 >= w.len { 0.0 } else { mem[(w.start + ((i + 1) & mask)) as usize] as f32 };
-                // the original knows 128 places between two words
-                let f = ((at >> 25) & 127) as f32 / 128.0;
-                (here + (next - here) * f) / 32768.0 * g
-            };
-            *o = if grain { ((y * GRAIN) as i32) as f32 / GRAIN } else { y };
-            at = at.wrapping_add(step);
-            g *= ratio;
-        }
-        debug_assert!(!alive || (g - end).abs() <= end * 0.01 + 1e-6);
+        let last = self.at.wrapping_add(step.wrapping_mul(n.saturating_sub(1) as u64)) >> 32;
+        let at = self.at.wrapping_add(step.wrapping_mul(n as u64));
         self.at = if w.looped { at & (((w.len as u64) << 32) - 1) } else { at.min((w.len as u64 + 1) << 32) };
+        w.looped || last < w.len as u64
+    }
+
+    /// Reads samples `pace` words apart, `n` of which count. Returns false once a wave that is not looped has ended.
+    #[inline(never)]
+    pub fn read(&mut self, out: &mut Buf, n: usize, mem: &[i16; super::waves::WORDS], w: super::waves::Wave, pace: f32, level: Line, grain: bool) -> bool {
+        let step = (pace as f64 * 4_294_967_296.0) as u64;
+        let mask = w.len - 1;
+        let (mut here, mut next, mut part) = ([0.0f32; BLOCK], [0.0f32; BLOCK], [0.0f32; BLOCK]);
+        // the original knows 128 places between two words
+        let place = |at: u64| ((at >> 32) as u32, ((at >> 25) & 127) as f32);
+        let mut at = self.at;
+        let last = at.wrapping_add(step.wrapping_mul(BLOCK as u64)) >> 32;
+        if w.looped || last + 1 < w.len as u64 {
+            for i in 0..BLOCK {
+                let (j, f) = place(at);
+                here[i] = mem[(w.start + (j & mask)) as usize] as f32;
+                next[i] = mem[(w.start + ((j + 1) & mask)) as usize] as f32;
+                part[i] = f;
+                at = at.wrapping_add(step);
+            }
+        } else {
+            // the wave ends in this block: zeros from there on
+            let word = |j: u32| if j < w.len { mem[(w.start + j) as usize] as f32 } else { 0.0 };
+            for i in 0..BLOCK {
+                let (j, f) = place(at);
+                (here[i], next[i], part[i]) = (word(j), if j < w.len { word(j + 1) } else { 0.0 }, f);
+                at = at.wrapping_add(step);
+            }
+        }
+        let alive = self.skip(n, w, pace);
+        // Within a millisecond the level's curve is a constant ratio per sample.
+        let slope = (level.to - level.from) / (16.0 * n.max(1) as f32);
+        let g = geometric(exp2(level.from / 16.0 - 16.0), if slope == 0.0 { 1.0 } else { exp2(slope) });
+        if grain {
+            for i in 0..BLOCK {
+                let y = mla(next[i] - here[i], part[i] / 128.0, here[i]) * (GRAIN / 32768.0) * g[i];
+                out[i] = int(y) as f32 / GRAIN;
+            }
+        } else {
+            for i in 0..BLOCK {
+                out[i] = mla(next[i] - here[i], part[i] / 128.0, here[i]) / 32768.0 * g[i];
+            }
+        }
         alive
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use super::super::math::{cos_turn, fract, sin_turn};
     use super::*;
 
     fn shape(saw: bool, cutoff: f32, width: f32, r: u8) -> Shape {
         Shape { phase: 0.0, step: 1.0 / 32.0, level: Line::flat(256.0), cutoff: Line::flat(cutoff), width: Line::flat(width), resonance: Resonance::new(r), saw }
     }
 
+    /// The same wave the long way round: every power and every sine worked out for every sample.
+    fn plain(out: &mut Buf, s: &Shape, n: usize) {
+        let at = |l: Line, t: usize| l.from + (l.to - l.from) * t as f32 / n as f32;
+        let Resonance { gain, decay } = s.resonance;
+        for (t, o) in out.iter_mut().enumerate() {
+            let th = fract(s.phase + s.step * t as f32);
+            let cut = at(s.cutoff, t);
+            let x = cut.clamp(0.0, 6.999);
+            let k = 4.0 * x.exp2();
+            let d = 0.5 * (-at(s.width, t).clamp(0.0, x)).exp2();
+            let (a, b, sign, fall) = if th >= d { (d, 1.0, -1.0, decay[1]) } else { (0.0, d, 1.0, decay[0]) };
+            let u = (th - a) * k;
+            let v = ((b - th) * k).min(1.0);
+            let r = sin_turn(u * 0.25);
+            let r = if u < 1.0 { r * r } else { r };
+            let hush = (v * std::f32::consts::FRAC_PI_2).sin();
+            let ring = gain * (x.min(1.0) * std::f32::consts::FRAC_PI_2).sin() * r * hush * hush * (u * fall).max(-40.0).exp2();
+            let y = sign * ((u.min(v) * std::f32::consts::FRAC_PI_2).sin() + ring) * if s.saw { cos_turn(th) } else { 1.0 };
+            *o = y * ((at(s.level, t) / 16.0 - 16.0).max(-16.0) + 2.0 * cut.min(0.0)).exp2();
+        }
+    }
+
+    /// The short way agrees with the long one to more than the original's own word length, whatever moves and however fast.
+    #[test]
+    fn the_short_way_round_is_the_same_wave() {
+        let mut seed = 77u32;
+        let mut dice = |a: f32, b: f32| {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            a + (b - a) * (seed >> 8) as f32 / 16_777_216.0
+        };
+        let (mut error, mut size) = (0.0f64, 0.0f64);
+        for round in 0..4000 {
+            let still = round % 3 == 0;
+            let mut line = |a: f32, b: f32, reach: f32| {
+                let from = dice(a, b);
+                Line { from, to: if still { from } else { (from + dice(-reach, reach)).clamp(a, b) } }
+            };
+            // half an octave of level, a third of an octave of cutoff in a millisecond
+            let (level, cutoff, width) = (line(120.0, 256.0, 8.0), line(-1.0, 6.9, 0.3), line(0.0, 3.0, 0.1));
+            let s = Shape { phase: dice(0.0, 1.0), step: dice(0.0005, 0.2), level, cutoff, width, resonance: Resonance::new(dice(0.0, 30.99) as u8), saw: round % 2 == 0 };
+            let (mut a, mut b) = ([0.0; BLOCK], [0.0; BLOCK]);
+            wave(&mut a, &s, BLOCK, false);
+            plain(&mut b, &s, BLOCK);
+            for (a, b) in a.iter().zip(&b) {
+                error += f64::from(a - b).powi(2);
+                size += f64::from(*b).powi(2);
+            }
+        }
+        let null = 10.0 * (error / size).log10();
+        assert!(null < -70.0, "the two differ by {null:.1} dB");
+    }
+
     #[test]
     fn a_closed_filter_leaves_a_sine() {
         let mut b = [0.0; BLOCK];
-        wave(&mut b, &shape(false, 0.0, 3.0, 0), false);
+        wave(&mut b, &shape(false, 0.0, 3.0, 0), BLOCK, false);
         for (i, v) in b.iter().enumerate() {
             let s = (std::f32::consts::TAU * i as f32 / 32.0).sin();
             assert!((v - s).abs() < 1e-3, "{i}: {v} against {s}");
@@ -180,23 +291,32 @@ mod tests {
     #[test]
     fn an_open_one_leaves_a_pulse_of_the_asked_width() {
         let mut b = [0.0; BLOCK];
-        wave(&mut b, &shape(false, 6.0, 1.0, 0), false);
+        wave(&mut b, &shape(false, 6.0, 1.0, 0), BLOCK, false);
         let high = b.iter().filter(|v| **v > 0.9).count();
         assert!((7..=8).contains(&high), "a quarter of the period, not {high}/32");
     }
 
     #[test]
-    fn a_short_block_continues_where_the_last_one_stopped() {
-        let (mut whole, mut parts) = ([0.0; BLOCK], [0.0; BLOCK]);
-        let mut s = shape(true, 3.0, 0.5, 20);
-        s.step = 0.0217;
-        wave(&mut whole, &s, false);
-        for (i, piece) in parts.chunks_mut(7).enumerate() {
-            s.phase = fract(0.0217 * 7.0 * i as f32);
-            wave(piece, &s, false);
-        }
-        for (a, b) in whole.iter().zip(&parts) {
-            assert!((a - b).abs() < 2e-3);
+    fn a_wave_read_in_pieces_is_the_whole_wave() {
+        let mem = super::super::waves::words();
+        for n in [5u8, 60, 98] {
+            let w = super::super::waves::wave(n);
+            let (mut a, mut b) = (Reader::default(), Reader::default());
+            let level = Line::flat(256.0);
+            for round in 0..400 {
+                let mut whole = [0.0; BLOCK];
+                let x = a.read(&mut whole, BLOCK, mem, w, 0.73, level, false);
+                let mut parts = [0.0; BLOCK];
+                let mut y = true;
+                let mut at = 0;
+                for len in [7, 20, 5] {
+                    let mut piece = [0.0; BLOCK];
+                    y = b.read(&mut piece, len, mem, w, 0.73, level, false);
+                    parts[at..at + len].copy_from_slice(&piece[..len]);
+                    at += len;
+                }
+                assert!(whole == parts && x == y, "wave {n}, block {round}");
+            }
         }
     }
 }

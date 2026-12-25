@@ -137,8 +137,8 @@ pub fn portrait(b: &Patch, half: usize, i: usize, cutoff: i32, resonance: i32, p
         return Portrait::Line((0..n).map(|k| f32::from(mem[k * show / n]) / top).collect());
     }
     let x = (((q[p::CUTOFF] as i32 + 27 + cutoff) * 2 - 128) as f32 / 16.0 + laws::byte(q[p::TVF_DEPTH]) as f32 / 200.0).clamp(0.0, 5.5);
-    let mut out = vec![0.0; n];
-    for (k, y) in out.chunks_mut(BLOCK).enumerate() {
+    let mut out = Vec::with_capacity(n);
+    for k in 0..n / BLOCK {
         let shape = Wave {
             phase: (k * BLOCK * periods) as f32 / n as f32 % 1.0,
             step: periods as f32 / n as f32,
@@ -148,7 +148,9 @@ pub fn portrait(b: &Patch, half: usize, i: usize, cutoff: i32, resonance: i32, p
             resonance: Resonance::new((q[p::RESONANCE] as i32 + resonance).clamp(0, 30) as u8),
             saw: q[p::WAVE] == 1,
         };
-        partial::wave(y, &shape, false);
+        let mut y = [0.0; BLOCK];
+        partial::wave(&mut y, &shape, BLOCK, false);
+        out.extend(y);
     }
     let top = out.iter().fold(0.8f32, |m, v| m.max(v.abs()));
     out.iter_mut().for_each(|v| *v /= top);

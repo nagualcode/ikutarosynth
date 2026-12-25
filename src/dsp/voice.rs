@@ -398,11 +398,11 @@ impl Voice {
         self.wait == 0 && self.partials.iter().all(|n| n.ended || (n.amp.level <= 0.0 && n.amp.target <= 0.0 && n.amp.stretch >= HOLD))
     }
 
-    /// Adds up to `BLOCK` samples of each partial to the tone's two buses.
-    pub fn render(&mut self, b: &ToneBytes, tone: &Tone, need: [bool; 2], bus: &mut [Buf; 2], len: usize, grain: bool) {
-        let skip = self.wait.min(len);
+    /// Adds a block of each partial to the tone's two buses.
+    pub fn render(&mut self, b: &ToneBytes, tone: &Tone, need: [bool; 2], bus: &mut [Buf; 2], grain: bool) {
+        let skip = self.wait.min(BLOCK);
         self.wait -= skip;
-        let n = len - skip;
+        let n = BLOCK - skip;
         if n == 0 {
             return;
         }
@@ -424,12 +424,18 @@ impl Voice {
             let wanted = need[i] || (i == 0 && ring);
             // the second partial of a ring pair knows neither tremolo nor the ten steps the others rest at
             let level = if ring && i == 1 { Line::flat(0.0) } else { m.level };
-            let out = if i == 0 { &mut one[..n] } else { &mut two[..n] };
+            let out = if i == 0 { &mut one } else { &mut two };
+            // what the steps of the original would leave nothing of does not have to be worked out
+            let faint = if grain { partial::FAINT } else { 0.0 };
             if let Some(w) = x.pcm {
-                if x.ended || !wanted || (amp.from <= 0.0 && amp.to <= 0.0) {
+                if x.ended || (amp.from <= 0.0 && amp.to <= 0.0) {
                     continue;
                 }
-                x.ended = !x.reader.read(out, mem, w, x.step, amp, grain);
+                if !wanted || amp.from.max(amp.to) <= faint {
+                    x.ended = !x.reader.skip(n, w, x.step);
+                    continue;
+                }
+                x.ended = !x.reader.read(out, n, mem, w, x.step, amp, grain);
             } else {
                 let scale = x.filter_scale;
                 let key = x.filter_key;
@@ -440,7 +446,7 @@ impl Voice {
                 let phase = x.phase;
                 let end = phase as f64 + x.step as f64 * n as f64;
                 x.phase = (end - end.floor()) as f32;
-                if !wanted || (amp.from <= 0.0 && amp.to <= 0.0) {
+                if !wanted || (amp.from + level.from).max(amp.to + level.to) <= faint {
                     continue;
                 }
                 let on_top = |l: Line, by: Line, scale: f32, less: f32| Line { from: (l.from + by.from - less) * scale, to: (l.to + by.to - less) * scale };
@@ -453,7 +459,7 @@ impl Voice {
                     resonance: x.resonance,
                     saw: q[p::WAVE] == 1,
                 };
-                partial::wave(out, &shape, grain);
+                partial::wave(out, &shape, n, grain);
             }
         }
         if ring {
@@ -473,7 +479,7 @@ impl Voice {
             self.partials[0].last = last;
         }
         for (bus, y) in bus.iter_mut().zip([&one, &two]) {
-            for (o, v) in bus[skip..len].iter_mut().zip(&y[..n]) {
+            for (o, v) in bus[skip..].iter_mut().zip(y) {
                 *o += *v;
             }
         }
@@ -556,8 +562,9 @@ impl Movement {
     }
 
     /// The hardware rounds these corners with a time constant of two milliseconds.
-    pub fn glide(&mut self, len: usize, tone: &mut Tone) {
-        let k = 1.0 - (-(len as f32) / 64.0).exp();
+    pub fn glide(&mut self, tone: &mut Tone) {
+        // 1 - exp(-32 / 64)
+        let k = 0.393_469_34;
         for i in 0..2 {
             let mut l = [Line::default(); 3];
             for (j, l) in l.iter_mut().enumerate() {

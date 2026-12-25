@@ -1,24 +1,49 @@
 //! The four functions every oscillator is made of, written so that the compiler can run them four or eight at a time:
 //! no branches, no tables, no library calls.
 
+/// a * b + c, in one instruction where the processor has one.
+#[inline(always)]
+pub fn mla(a: f32, b: f32, c: f32) -> f32 {
+    if cfg!(any(target_arch = "aarch64", target_feature = "fma")) { a.mul_add(b, c) } else { a * b + c }
+}
+
+/// Towards zero. Only for numbers an `i32` can hold, which is all there is in here: a plain cast would check.
+#[inline(always)]
+pub fn int(x: f32) -> i32 {
+    debug_assert!(x.is_finite() && x.abs() < 2e9);
+    // the bound above
+    unsafe { x.to_int_unchecked() }
+}
+
+/// Splits off the whole part of an exponent: what is left, -0.5 to 0.5, and 2 to the whole part.
+#[inline(always)]
+fn split(x: f32) -> (f32, f32) {
+    const MAGIC: f32 = 12_582_912.0; // 1.5 * 2^23: adding it rounds to an integer that sits in the low bits
+    let t = x + MAGIC;
+    (x - (t - MAGIC), f32::from_bits(t.to_bits().wrapping_shl(23).wrapping_add(127 << 23)))
+}
+
 /// 2^x, for |x| up to 120. Relative error below 3e-6.
 #[inline(always)]
 pub fn exp2(x: f32) -> f32 {
-    const MAGIC: f32 = 12_582_912.0; // 1.5 * 2^23: adding it rounds to an integer that sits in the low bits
-    let t = x + MAGIC;
-    let f = x - (t - MAGIC);
-    let scale = f32::from_bits(t.to_bits().wrapping_shl(23).wrapping_add(127 << 23));
-    let p = 1.0 + f * (std::f32::consts::LN_2 + f * (0.240_226_5 + f * (0.055_504_1 + f * (0.009_618_13 + f * 0.001_333_36))));
-    p * scale
+    let (f, whole) = split(x);
+    mla(f, mla(f, mla(f, mla(f, 0.009_570_104, 0.055_917_862), 0.240_247_45), 0.693_121_8), 0.999_999_26) * whole
+}
+
+/// The same to 0.0007 dB.
+#[inline(always)]
+pub fn exp2_rough(x: f32) -> f32 {
+    let (f, whole) = split(x);
+    mla(f, mla(f, mla(f, 0.055_171_687, 0.242_611_14), 0.693_261), 0.999_928_1) * whole
 }
 
 /// The fractional part of a number that is not negative.
 #[inline(always)]
 pub fn fract(x: f32) -> f32 {
-    x - (x as i32) as f32
+    x - int(x) as f32
 }
 
-/// sin(2 pi x). Error below 4e-6.
+/// sin(2 pi x).
 #[inline(always)]
 pub fn sin_turn(x: f32) -> f32 {
     const MAGIC: f32 = 12_582_912.0;
@@ -33,16 +58,17 @@ pub fn cos_turn(x: f32) -> f32 {
     sin_turn(x + 0.25)
 }
 
-/// sin(x pi / 2) for x between 0 and 1.
+/// sin(x pi / 2) for x between -1 and 1. Error below 6e-7.
 #[inline(always)]
 pub fn sin_quarter(x: f32) -> f32 {
-    odd(x * 0.25)
+    let z = x * x;
+    x * mla(z, mla(z, mla(z, -0.004_333_095, 0.079_434_344), -0.645_892_85), 1.570_791)
 }
 
+/// sin(2 pi x) for x between -1/4 and 1/4.
 #[inline(always)]
-fn odd(y: f32) -> f32 {
-    let z = y * y;
-    y * (std::f32::consts::TAU + z * (-41.341_7 + z * (81.605_2 + z * (-76.704_9 + z * 41.4))))
+pub fn odd(x: f32) -> f32 {
+    sin_quarter(4.0 * x)
 }
 
 /// A level step is a sixteenth of an octave: 0.376 dB.

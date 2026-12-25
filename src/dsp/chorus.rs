@@ -1,6 +1,8 @@
 //! A tone's chorus: two delay lines, each read in two places that swing in mirror image, one place for each side. The
 //! second line is fed by the first (directly, through its readings, or both) and may feed it back.
 
+use super::math::int;
+use super::partial::BLOCK;
 use super::voice::RATE;
 
 /// One delay line of a chorus type: two delays in samples, the output gain, two swings (Hz, ms) and a tremolo (Hz, depth).
@@ -179,8 +181,20 @@ impl Chorus {
         }
     }
 
+    #[cfg(test)]
+    pub fn heap(&self) -> usize {
+        size_of_val(&*self.lines)
+    }
+
     pub fn clear(&mut self) {
         self.lines.iter_mut().for_each(|l| l.fill(0.0));
+    }
+
+    /// A block goes by with nothing to do: the swings go on all the same.
+    pub fn rest(&mut self) {
+        for s in self.swings.iter_mut().chain(&mut self.tremolo).flatten() {
+            s.next(BLOCK as f32);
+        }
     }
 
     /// Adds the chorus of `x` to the two sides.
@@ -191,7 +205,7 @@ impl Chorus {
         }
         let kind = &KINDS[self.set[0].min(7) as usize];
         let per = 1.0 / n as f32;
-        let (mut delay, mut gain) = (self.delay, self.gain);
+        let (delay, gain) = (self.delay, self.gain);
         let (mut slide, mut swell) = ([[0.0f32; 2]; 2], [[0.0f32; 2]; 2]);
         for (i, line) in [&kind.near, &kind.far].into_iter().enumerate() {
             let m = self.swings[i][0].next(n as f32) + self.swings[i][1].next(n as f32);
@@ -207,35 +221,35 @@ impl Chorus {
                 self.gain[i][side] = to;
             }
         }
-        let read = |l: &[f32; SIZE], at: usize, d: f32| {
-            let whole = d as usize;
-            let f = d - whole as f32;
-            let a = l[at.wrapping_sub(whole) & (SIZE - 1)];
-            let b = l[at.wrapping_sub(whole + 1) & (SIZE - 1)];
-            a + (b - a) * f
-        };
+        // the four readings side by side: near left and right, far left and right
+        let row = |v: [[f32; 2]; 2]| [v[0][0], v[0][1], v[1][0], v[1][1]];
+        let (mut delay, slide, mut gain, swell) = (row(delay), row(slide), row(gain), row(swell));
+        let weight = [kind.near.gain[0], kind.near.gain[1], kind.far.gain[0], kind.far.gain[1]].map(|g| g * level);
         let [near, far] = &mut *self.lines;
         let mut at = self.at;
         let mut late = self.late;
         let lag = usize::from(!self.mirrored);
         let (first, second) = if self.mirrored { (left, right) } else { (right, left) };
         for ((&v, a), b) in x.iter().zip(first).zip(second) {
-            for i in 0..2 {
-                for side in 0..2 {
-                    delay[i][side] += slide[i][side];
-                    gain[i][side] += swell[i][side];
-                }
+            let (mut whole, mut heard) = ([0i32; 4], [0.0f32; 4]);
+            for j in 0..4 {
+                delay[j] += slide[j];
+                gain[j] += swell[j];
+                whole[j] = int(delay[j]);
             }
-            let e2 = read(far, at, delay[1][0]);
-            let f2 = read(far, at, delay[1][1]);
-            let w1 = late[lag] + kind.feedback[0] * e2 + kind.feedback[1] * f2;
+            // no delay is shorter than a sample, so all of them can be read before anything is written
+            for j in 0..4 {
+                let line = if j < 2 { &near } else { &far };
+                let place = at.wrapping_sub(whole[j] as usize);
+                let (new, old) = (line[place & (SIZE - 1)], line[place.wrapping_sub(1) & (SIZE - 1)]);
+                heard[j] = new + (old - new) * (delay[j] - whole[j] as f32);
+            }
+            let fed = late[lag] + kind.feedback[0] * heard[2] + kind.feedback[1] * heard[3];
             late = [v, late[0]];
-            near[at] = w1;
-            let e1 = read(near, at, delay[0][0]);
-            let f1 = read(near, at, delay[0][1]);
-            far[at] = kind.chain[0] * e1 + kind.chain[1] * f1 + kind.direct * w1;
-            *a += level * (kind.near.gain[0] * gain[0][0] * e1 + kind.far.gain[0] * gain[1][0] * e2);
-            *b += level * (kind.near.gain[1] * gain[0][1] * f1 + kind.far.gain[1] * gain[1][1] * f2);
+            near[at] = fed;
+            far[at] = kind.chain[0] * heard[0] + kind.chain[1] * heard[1] + kind.direct * fed;
+            *a += weight[0] * gain[0] * heard[0] + weight[2] * gain[2] * heard[2];
+            *b += weight[1] * gain[1] * heard[1] + weight[3] * gain[3] * heard[3];
             at = (at + 1) & (SIZE - 1);
         }
         self.at = at;

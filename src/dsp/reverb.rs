@@ -282,6 +282,11 @@ impl Reverb {
         self.plan = p;
     }
 
+    #[cfg(test)]
+    pub fn heap(&self) -> usize {
+        size_of_val(&*self.mem)
+    }
+
     pub fn clear(&mut self) {
         self.mem.fill(0.0);
         self.input = 0.0;

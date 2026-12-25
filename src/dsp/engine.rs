@@ -15,6 +15,10 @@ const POOL: usize = MAX_VOICES + 12;
 /// The lower tone of a pair begins this much later: the original starts its voices one after the other.
 const LOWER_LATE: usize = 96;
 const TICK: f32 = laws::TICK * RATE;
+/// After this long without a voice nothing is left in a tone's equalizer and chorus.
+const TAIL: usize = 8_000;
+/// Gains below this are none.
+const NONE: f32 = 1e-6;
 
 /// The knobs on top of the sound, as the host sees them.
 #[derive(Clone, Copy, PartialEq)]
@@ -75,6 +79,11 @@ struct Half {
     eq: Eq,
     chorus: Chorus,
     bus: [Buf; 2],
+    /// Samples since the last voice, and whether the equalizer and the chorus have been put to rest since.
+    idle: usize,
+    resting: bool,
+    /// The chorus alone, when it is turned all the way down.
+    chorus_resting: bool,
 }
 
 impl Half {
@@ -87,6 +96,9 @@ impl Half {
             eq: Eq::default(),
             chorus: Chorus::new(lower),
             bus: [[0.0; BLOCK]; 2],
+            idle: TAIL,
+            resting: true,
+            chorus_resting: true,
         }
     }
 }
@@ -113,11 +125,10 @@ pub struct Engine {
     voices: Box<[Voice; POOL]>,
     order: u32,
     reverb: Reverb,
+    reverb_resting: bool,
     output: Output,
-    /// A block that has been made, and how much of it has gone out. A key pressed in the middle of one sounds from the same
-    /// place of the next: always one millisecond late, whatever the size of the host's buffers.
-    ready: [Buf; 2],
-    gone: usize,
+    /// Blocks are asked for one by one, with nothing between a key and the next of them.
+    measuring: bool,
     mix: Mix,
     goal: Mix,
     pedal: bool,
@@ -148,9 +159,9 @@ impl Engine {
             voices: Box::new([Voice::default(); POOL]),
             order: 0,
             reverb: Reverb::default(),
+            reverb_resting: false,
             output: Output::new(host),
-            ready: [[0.0; BLOCK]; 2],
-            gone: BLOCK,
+            measuring: false,
             mix: Mix::default(),
             goal: Mix::default(),
             pedal: false,
@@ -239,6 +250,12 @@ impl Engine {
         (sides, solo)
     }
 
+    /// A key pressed while a block is going out sounds from the same place of the next one: always one millisecond late,
+    /// whatever the size of the host's buffers.
+    fn late(&self) -> usize {
+        if self.measuring { 0 } else { self.output.gone() }
+    }
+
     pub fn note_on(&mut self, channel: u8, key: u8, velocity: u8) {
         if velocity == 0 {
             return self.note_off(channel, key);
@@ -252,14 +269,14 @@ impl Engine {
         self.wake();
         let mode = self.at(t::KEY_MODE);
         if self.settings.chase && mode < 2 {
-            self.begin(0, key, velocity, false, self.gone);
+            self.begin(0, key, velocity, false, self.late());
             self.chase(key, velocity, true, 1);
             return;
         }
         let (sides, solo) = self.route(channel, key);
         for half in 0..2 {
             if sides[half] {
-                let late = self.gone + if sides == [true, true] && half == 1 { LOWER_LATE } else { 0 };
+                let late = self.late() + if sides == [true, true] && half == 1 { LOWER_LATE } else { 0 };
                 self.begin(half, key, velocity, solo[half], late);
             }
         }
@@ -302,10 +319,10 @@ impl Engine {
         self.echoes.push(Echo { left, key, velocity, on, half, hops: hop });
     }
 
-    fn play_echoes(&mut self, len: usize) {
+    fn play_echoes(&mut self) {
         let mut i = 0;
         while i < self.echoes.len() {
-            self.echoes[i].left -= len as f32;
+            self.echoes[i].left -= BLOCK as f32;
             if self.echoes[i].left > 0.0 {
                 i += 1;
                 continue;
@@ -422,7 +439,6 @@ impl Engine {
         }
         self.reverb.clear();
         self.output.clear();
-        self.gone = BLOCK;
         self.sounding = [0; 2];
         self.now = 0.0;
         self.asleep = true;
@@ -508,81 +524,110 @@ impl Engine {
         m
     }
 
-    /// Up to `BLOCK` samples at our own rate.
-    fn block(&mut self, left: &mut [f32], right: &mut [f32]) {
-        let len = left.len();
-        self.clock -= len as f32;
+    /// The next millisecond, at our own rate.
+    fn block(&mut self, left: &mut Buf, right: &mut Buf) {
+        // 1 - exp(-32 / 160): the gains take five milliseconds
+        const EASE: f32 = 0.181_269_25;
+        self.clock -= BLOCK as f32;
         if self.clock <= 0.0 {
             self.clock += TICK;
             self.tick();
         }
         if !self.echoes.is_empty() {
-            self.play_echoes(len);
+            self.play_echoes();
         }
-        self.mix.towards(&mut self.goal, 1.0 - (-(len as f32) / 160.0).exp());
+        self.mix.towards(&mut self.goal, EASE);
         let (m, s) = (self.mix, self.settings);
         self.sounding = [0; 2];
         for h in &mut self.halves {
-            h.bus[0][..len].fill(0.0);
-            h.bus[1][..len].fill(0.0);
-            h.movement.glide(len, &mut h.tone);
+            h.bus = [[0.0; BLOCK]; 2];
+            h.movement.glide(&mut h.tone);
         }
+        let mut played = [false; 2];
         for v in self.voices.iter_mut().filter(|v| v.life != Life::Free) {
             let h = &mut self.halves[v.half];
+            played[v.half] = true;
             let need = m.partial[v.half].map(|g| g > 1e-5);
-            v.render(&h.bytes, &h.tone, need, &mut h.bus, len, s.grain);
+            v.render(&h.bytes, &h.tone, need, &mut h.bus, s.grain);
             if v.silent() {
                 *v = Voice::default();
             } else {
                 self.sounding[v.half] += 1;
             }
         }
-        left.fill(0.0);
-        right.fill(0.0);
+        *left = [0.0; BLOCK];
+        *right = [0.0; BLOCK];
         let split = !self.whole() && self.at(t::OUTPUT) > 0;
         for i in 0..2 {
             let h = &mut self.halves[i];
+            h.idle = if played[i] { 0 } else { h.idle + BLOCK };
+            if h.idle > TAIL {
+                h.idle = TAIL;
+                if !h.resting {
+                    h.resting = true;
+                    h.eq.clear();
+                    h.chorus.clear();
+                }
+                h.chorus.rest();
+                continue;
+            }
+            h.resting = false;
             let mut x = [0.0; BLOCK];
-            let g = m.partial[i];
-            for (k, x) in x[..len].iter_mut().enumerate() {
-                *x = h.bus[0][k] * g[0] + h.bus[1][k] * g[1];
+            let (g, dry) = (m.partial[i], m.dry[i]);
+            for k in 0..BLOCK {
+                x[k] = h.bus[0][k] * g[0] + h.bus[1][k] * g[1];
             }
-            let x = &mut x[..len];
-            h.eq.run(x);
-            for (k, v) in x.iter().enumerate() {
-                left[k] += v * m.dry[i][0];
-                right[k] += v * m.dry[i][1];
+            h.eq.run(&mut x);
+            for k in 0..BLOCK {
+                left[k] += x[k] * dry[0];
+                right[k] += x[k] * dry[1];
             }
-            // The line keeps moving even when it is not heard, so that turning it up does not wake an old sound.
-            if split {
+            if m.chorus[i].max(self.goal.chorus[i]) < NONE {
+                // emptied once, so that turning it up does not wake an old sound
+                if !h.chorus_resting {
+                    h.chorus_resting = true;
+                    h.chorus.clear();
+                }
+                h.chorus.rest();
+            } else if split {
+                h.chorus_resting = false;
                 let (mut a, mut b) = ([0.0; BLOCK], [0.0; BLOCK]);
-                h.chorus.run(x, m.chorus[i], &mut a[..len], &mut b[..len]);
-                let side: &mut [f32] = if i == 0 { right } else { left };
+                h.chorus.run(&x, m.chorus[i], &mut a, &mut b);
+                let side: &mut Buf = if i == 0 { right } else { left };
                 // both readings on the tone's own side; the tremolo keeps one
                 let (ga, gb) = if h.bytes[128 + c::CHORUS] == 5 { if i == 0 { (0.0, 1.34) } else { (1.34, 0.0) } } else { (1.0, 1.0) };
-                for (k, o) in side.iter_mut().enumerate() {
-                    *o += a[k] * ga + b[k] * gb;
+                for k in 0..BLOCK {
+                    side[k] += a[k] * ga + b[k] * gb;
                 }
             } else {
-                h.chorus.run(x, m.chorus[i], left, right);
+                h.chorus_resting = false;
+                h.chorus.run(&x, m.chorus[i], left, right);
             }
         }
         let mut into = [0.0; BLOCK];
-        for (k, v) in into[..len].iter_mut().enumerate() {
-            *v = left[k] * m.into_reverb[0] + right[k] * m.into_reverb[1];
-        }
-        for o in left.iter_mut().chain(right.iter_mut()) {
-            *o *= m.direct;
+        for k in 0..BLOCK {
+            into[k] = left[k] * m.into_reverb[0] + right[k] * m.into_reverb[1];
         }
         let (mut a, mut b) = ([0.0; BLOCK], [0.0; BLOCK]);
-        self.reverb.run(&into[..len], 1.0, &mut a[..len], &mut b[..len]);
+        let wet = |m: &Mix| m.reverb[0].max(m.reverb[1]);
+        if wet(&m).max(wet(&self.goal)) < NONE {
+            if !self.reverb_resting {
+                self.reverb_resting = true;
+                self.reverb.jump(self.patch.0[PATCH + t::REVERB]);
+                self.reverb.clear();
+            }
+        } else {
+            self.reverb_resting = false;
+            self.reverb.run(&into, 1.0, &mut a, &mut b);
+        }
         let mut fade = self.fade;
         let slope = if self.waiting.is_some() { -1.0 / 96.0 } else { 0.0 };
         let mut top = [0.0f32; 2];
-        for k in 0..len {
+        for k in 0..BLOCK {
             fade = (fade + slope).max(0.0);
-            left[k] = (left[k] + a[k] * m.reverb[0]) * m.gain * fade;
-            right[k] = (right[k] + b[k] * m.reverb[1]) * m.gain * fade;
+            let g = m.gain * fade;
+            left[k] = (left[k] * m.direct + a[k] * m.reverb[0]) * g;
+            right[k] = (right[k] * m.direct + b[k] * m.reverb[1]) * g;
             top = [top[0].max(left[k].abs()), top[1].max(right[k].abs())];
         }
         self.fade = fade;
@@ -603,47 +648,58 @@ impl Engine {
         if self.now > 1e-6 || self.sounding != [0; 2] || !self.echoes.is_empty() {
             self.quiet = 0;
         } else {
-            self.quiet += len;
+            self.quiet += BLOCK;
             self.asleep = self.quiet > 16_000;
         }
     }
 
     /// Any number of host samples.
     pub fn render(&mut self, left: &mut [f32], right: &mut [f32]) {
-        for k in 0..left.len() {
-            for _ in 0..self.output.due() {
-                if self.gone == BLOCK {
-                    if self.asleep {
-                        if self.waiting.is_none() {
-                            self.output.clear();
-                            left[k..].fill(0.0);
-                            right[k..].fill(0.0);
-                            return;
-                        }
-                        self.wake();
-                    }
-                    let mut ready = self.ready;
-                    let [a, b] = &mut ready;
-                    self.block(a, b);
-                    self.ready = ready;
-                    self.gone = 0;
-                }
-                self.output.push(self.ready[0][self.gone], self.ready[1][self.gone]);
-                self.gone += 1;
+        self.measuring = false;
+        let mut k = 0;
+        loop {
+            k += self.output.pull(&mut left[k..], &mut right[k..]);
+            if k >= left.len() {
+                return;
             }
-            (left[k], right[k]) = self.output.pull();
+            if self.asleep {
+                if self.waiting.is_none() {
+                    self.output.clear();
+                    left[k..].fill(0.0);
+                    right[k..].fill(0.0);
+                    return;
+                }
+                self.wake();
+            }
+            let (mut a, mut b) = ([0.0; BLOCK], [0.0; BLOCK]);
+            self.block(&mut a, &mut b);
+            self.output.feed(&a, &b);
         }
     }
 
     /// Straight from the engine at 32 kHz, in whole blocks, for measuring.
     pub fn render_raw(&mut self, left: &mut [f32], right: &mut [f32]) {
-        self.gone = 0;
-        for (a, b) in left.chunks_mut(BLOCK).zip(right.chunks_mut(BLOCK)) {
+        self.measuring = true;
+        for (l, r) in left.chunks_mut(BLOCK).zip(right.chunks_mut(BLOCK)) {
             if self.asleep {
                 self.wake();
             }
-            self.block(a, b);
+            let (mut a, mut b) = ([0.0; BLOCK], [0.0; BLOCK]);
+            self.block(&mut a, &mut b);
+            l.copy_from_slice(&a[..l.len()]);
+            r.copy_from_slice(&b[..r.len()]);
         }
+    }
+
+    /// Bytes on the heap, for the record.
+    #[cfg(test)]
+    pub fn heap(&self) -> usize {
+        size_of_val(&*self.voices)
+            + self.halves.iter().map(|h| h.chorus.heap()).sum::<usize>()
+            + self.reverb.heap()
+            + self.output.heap()
+            + self.echoes.capacity() * size_of::<Echo>()
+            + self.early.capacity() * size_of::<(u8, u8, u8)>()
     }
 
     pub fn is_asleep(&self) -> bool {

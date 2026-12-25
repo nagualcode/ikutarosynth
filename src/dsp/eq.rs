@@ -2,6 +2,7 @@
 //! turning one up changes the colour more than the loudness.
 
 use super::math::db;
+use super::partial::Buf;
 use super::voice::RATE;
 
 pub const LOW_HZ: [f32; 16] = [63.0, 75.0, 88.0, 105.0, 125.0, 150.0, 175.0, 210.0, 250.0, 300.0, 350.0, 420.0, 500.0, 600.0, 700.0, 840.0];
@@ -54,7 +55,7 @@ impl Eq {
         self.low_gain == 0.0 && self.high_gain == 0.0
     }
 
-    pub fn run(&mut self, x: &mut [f32]) {
+    pub fn run(&mut self, x: &mut Buf) {
         if self.is_flat() {
             return;
         }
