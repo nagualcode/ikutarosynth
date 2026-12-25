@@ -746,6 +746,15 @@ fn cost_of_the_parts() {
             std::hint::black_box((a, b));
         });
     }
+    for fs in [44_100.0, 48_000.0, 88_200.0] {
+        let t0 = std::time::Instant::now();
+        let a = Engine::new(fs);
+        let first = t0.elapsed();
+        let t0 = std::time::Instant::now();
+        let b = Engine::new(fs);
+        println!("a new engine at {fs}: {:.2} ms, the next one {:.2} ms", 1e3 * first.as_secs_f64(), 1e3 * t0.elapsed().as_secs_f64());
+        std::hint::black_box((a, b));
+    }
     let mut e = Eq::default();
     e.set([5, 15, 16, 1, 15]);
     time("equalizer", &mut || {

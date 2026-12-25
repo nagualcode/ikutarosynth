@@ -65,21 +65,24 @@ fn grow(rate: u32, phases: usize) -> Rows {
         // a host slower than us gets nothing it would fold back
         if roof < 16_000.0 { c * ((roof - hz) / (roof * 0.12)).clamp(0.0, 1.0) } else { c }
     };
-    let spectrum: Vec<(f32, f32)> = (0..=360).map(|i| (i as f32 * 50.0, gain(i as f32 * 50.0))).collect();
+    const STEP: f32 = 50.0;
+    let spectrum: Vec<f64> = (0..=360).map(|i| f64::from(gain(i as f32 * STEP)) * if i == 0 || i == 360 { 0.5 } else { 1.0 }).collect();
     (0..phases)
         .map(|p| {
             let offset = p as f32 / phases as f32;
             let mut row = [0.0f32; TAPS];
             for (k, w) in row.iter_mut().rev().enumerate() {
                 let t = (k as f32 - (TAPS as f32 / 2.0 - 1.0)) - 1.0 + offset;
-                let mut h = 0.0f64;
-                for (i, &(hz, g)) in spectrum.iter().enumerate() {
-                    let edge = if i == 0 || i == 360 { 0.5 } else { 1.0 };
-                    h += edge * g as f64 * (std::f64::consts::TAU * hz as f64 / RATE as f64 * t as f64).cos();
+                // a sum of cosines, each from the two before it
+                let c = (std::f64::consts::TAU * f64::from(STEP) / f64::from(RATE) * f64::from(t)).cos();
+                let (mut h, mut now, mut before) = (0.0f64, 1.0f64, c);
+                for g in &spectrum {
+                    h += g * now;
+                    (now, before) = (2.0 * c * now - before, now);
                 }
                 let x = (t / (TAPS as f32 / 2.0)).clamp(-1.0, 1.0);
                 let window = 0.42 + 0.5 * (std::f32::consts::PI * x).cos() + 0.08 * (2.0 * std::f32::consts::PI * x).cos();
-                *w = (h * 2.0 * 50.0 / RATE as f64) as f32 * window;
+                *w = (h * 2.0 * f64::from(STEP) / RATE as f64) as f32 * window;
             }
             let sum: f32 = row.iter().sum();
             row.map(|w| w / sum)
