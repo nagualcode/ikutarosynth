@@ -174,12 +174,15 @@ pub fn write(pt: &Painter, look: &Portrait, r: Rect, w: f32, ink: impl Fn(f32) -
             glowing_line(pt, &pts, w, &stops);
         }
         Portrait::Bars(b) => {
-            let step = r.width() / BARS as f32;
+            // in little room several bars are one
+            let few = (3.2 * BARS as f32 / r.width().max(1.0)).ceil().max(1.0) as usize;
+            let n = BARS.div_ceil(few);
+            let step = r.width() / n as f32;
             let wide = (0.5 * step).max(1.0);
-            for (i, v) in b.iter().enumerate() {
+            for (i, b) in b.chunks(few).enumerate() {
                 let c = pos2(r.left() + (i as f32 + 0.5) * step, r.center().y);
-                let h = (0.5 * v * r.height()).max(0.5 * wide);
-                pt.rect_filled(Rect::from_center_size(c, vec2(wide, 2.0 * h)), 0.5 * wide, ink(i as f32 / BARS as f32));
+                let h = (0.5 * b[0] * r.height()).max(0.5 * wide);
+                pt.rect_filled(Rect::from_center_size(c, vec2(wide, 2.0 * h)), 0.5 * wide, ink(i as f32 / n as f32));
             }
         }
     }
@@ -194,7 +197,7 @@ pub fn figure(ui: &Ui, desk: &Desk, half: usize, i: usize, at: Pos2, r: f32, tur
         rim(pt, at, 1.42 * r, glow, (0.0, 1.0));
     }
     form(pt, f, at, r, turn, Vec2::angled(TAU * (0.62 + 0.08 * i as f32)), light_of(half, i), alpha);
-    let look = portrait(b, half, i, desk.cutoff, desk.resonance, 2);
+    let look = portrait(b, half, i, desk.cutoff, desk.resonance, if r < 26.0 { 1 } else { 2 });
     // a triangle is widest at its foot
     let (c, size) = match f {
         Form::Circle => (at, vec2(1.36, 0.72)),

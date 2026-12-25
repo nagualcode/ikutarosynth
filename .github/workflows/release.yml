@@ -1,0 +1,271 @@
+# Tests, builds, validates and packs the plug-in on macOS, Windows and Linux.
+#
+# A push to main is a rehearsal: the archives are attached to the run, nothing
+# is published. A tag v1.2.3, or a run by hand with "publish" ticked, also
+# makes the GitHub release (the second makes the tag as well).
+name: release
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ["**.md", "docs/**"]
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: "Publish a release (and its tag) with the archives"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  TRUCE_VERSION: "6.3.0"
+  PLUGIN: Ikutaro Synth
+  SLUG_NAME: Ikutaro-Synth
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: v
+        shell: bash
+        run: |
+          version="$(sed -n 's/^version *= *"\(.*\)"/\1/p' Cargo.toml | head -1)"
+          # The plug-in reports the version of Cargo.toml to its host: a tag
+          # that says something else is a mistake.
+          if [[ "${GITHUB_REF}" == refs/tags/v* && "${GITHUB_REF#refs/tags/v}" != "${version}" ]]; then
+            echo "Tag ${GITHUB_REF#refs/tags/} but Cargo.toml says ${version}" >&2
+            exit 1
+          fi
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: version
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macOS (Apple Silicon and Intel)
+            os: macos-15
+            slug: macOS-universal
+          - name: Windows (x86_64)
+            os: windows-2022
+            slug: Windows-x86_64
+            formats: "--clap --vst3"
+          - name: Linux (x86_64)
+            os: ubuntu-22.04
+            slug: Linux-x86_64
+            formats: "--clap --vst3"
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config \
+            libx11-dev libxcursor-dev libxrandr-dev libxi-dev \
+            libxcb1-dev libxcb-icccm4-dev libxcb-dri2-0-dev libxcb-xfixes0-dev \
+            libxkbcommon-dev libxkbcommon-x11-dev \
+            libgl1-mesa-dev libglu1-mesa-dev \
+            libfontconfig1-dev libfreetype6-dev \
+            libwayland-dev
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ runner.os == 'macOS' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.slug }}
+
+      - name: Install cargo-truce
+        shell: bash
+        run: cargo install cargo-truce --version "${TRUCE_VERSION}"
+
+      - name: Run tests
+        shell: bash
+        run: cargo test --release --lib --no-default-features --features rt-paranoid --locked
+
+      # Same tests, but a sum that overflows stops them.
+      - name: Run tests with a debug build's checks
+        if: runner.os == 'Linux'
+        run: cargo test --profile checked --lib --no-default-features --features rt-paranoid --locked
+
+      - name: Build plugin bundles
+        if: runner.os != 'macOS'
+        shell: bash
+        run: cargo truce build ${{ matrix.formats }} --verbose || cargo truce build ${{ matrix.formats }}
+
+      # For every Mac at once, Apple Silicon and Intel in the same file, as the
+      # packager does it. Of what it makes only the bundles are used.
+      - name: Build plugin bundles (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          set -euo pipefail
+          cargo truce package --formats clap,vst3,au2 --user --no-notarize --target-cpu baseline
+          mkdir -p target/bundles
+          for f in clap vst3 component; do
+            made="$(find target/package/macos -maxdepth 3 -type d -name "$PLUGIN.$f" | head -1)"
+            rm -rf "target/bundles/$PLUGIN.$f"
+            ditto "$made" "target/bundles/$PLUGIN.$f"
+            lipo "target/bundles/$PLUGIN.$f/Contents/MacOS/$PLUGIN" -verify_arch arm64 x86_64
+            codesign --verify --strict --verbose=2 "target/bundles/$PLUGIN.$f"
+          done
+
+      # What a host will do to it before anybody plays a note.
+      - name: Validate the VST3
+        shell: bash
+        env:
+          PLUGINVAL: https://github.com/Tracktion/pluginval/releases/download/v1.0.4
+        run: |
+          set -euo pipefail
+          mkdir -p target/pluginval && cd target/pluginval
+          case "${RUNNER_OS}" in
+            macOS)   curl -fsSL -o pv.zip "$PLUGINVAL/pluginval_macOS.zip"; unzip -oq pv.zip; pv=./pluginval.app/Contents/MacOS/pluginval ;;
+            Windows) curl -fsSL -o pv.zip "$PLUGINVAL/pluginval_Windows.zip"; 7z x -y pv.zip > /dev/null; pv=./pluginval.exe ;;
+            Linux)   curl -fsSL -o pv.zip "$PLUGINVAL/pluginval_Linux.zip"; unzip -oq pv.zip; pv=./pluginval ;;
+          esac
+          "$pv" --strictness-level 10 --skip-gui-tests --validate-in-process --validate "../bundles/$PLUGIN.vst3"
+
+      - name: Validate the Audio Unit
+        if: runner.os == 'macOS'
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/Library/Audio/Plug-Ins/Components"
+          cp -R "target/bundles/$PLUGIN.component" "$HOME/Library/Audio/Plug-Ins/Components/"
+          killall -9 AudioComponentRegistrar 2>/dev/null || true
+          sleep 2
+          auval -strict -v aumu Ikut JdSn
+
+      - name: Stage release payload
+        shell: bash
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+          SLUG: ${{ matrix.slug }}
+        run: |
+          set -euo pipefail
+          stage="dist/${SLUG_NAME}-${SLUG}-v${VERSION}"
+          rm -rf dist
+          mkdir -p "$stage/docs" "$stage/assets/font"
+          shopt -s nullglob
+          found=0
+          for bundle in "target/bundles/$PLUGIN.vst3" "target/bundles/$PLUGIN.clap" "target/bundles/$PLUGIN.component"; do
+            if [ -e "$bundle" ]; then
+              cp -R "$bundle" "$stage/"
+              found=1
+            fi
+          done
+          [ "$found" -eq 1 ] || { echo "No plugin bundles found" >&2; exit 1; }
+          cp README.md LICENSE "$stage/"
+          cp docs/*.md docs/*.png "$stage/docs/"
+          cp assets/font/Outfit-OFL.txt "$stage/assets/font/"
+          if [ "${RUNNER_OS}" = "macOS" ]; then
+            cp install.sh uninstall.sh "$stage/"
+            chmod +x "$stage/install.sh" "$stage/uninstall.sh"
+          fi
+          find "$stage" -maxdepth 1
+
+      - name: Archive (macOS)
+        if: runner.os == 'macOS'
+        env:
+          NAME: Ikutaro-Synth-${{ matrix.slug }}-v${{ needs.version.outputs.version }}
+        # ditto preserves bundle structure, symlinks and extended attributes
+        run: ditto -c -k --sequesterRsrc --keepParent "dist/$NAME" "dist/$NAME.zip"
+
+      - name: Archive (Linux)
+        if: runner.os == 'Linux'
+        env:
+          NAME: Ikutaro-Synth-${{ matrix.slug }}-v${{ needs.version.outputs.version }}
+        run: tar -czf "dist/$NAME.tar.gz" -C dist "$NAME"
+
+      - name: Archive (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          NAME: Ikutaro-Synth-${{ matrix.slug }}-v${{ needs.version.outputs.version }}
+        run: Compress-Archive -Path "dist/$env:NAME" -DestinationPath "dist/$env:NAME.zip" -Force
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: Ikutaro-Synth-${{ matrix.slug }}
+          path: |
+            dist/*.zip
+            dist/*.tar.gz
+          if-no-files-found: error
+
+  # The archive, unpacked and installed the way anybody would, on the other
+  # kind of Mac.
+  intel:
+    needs: build
+    name: macOS on Intel, as downloaded
+    runs-on: macos-15-intel
+    timeout-minutes: 20
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: Ikutaro-Synth-macOS-universal
+          path: got
+      - name: Install and validate
+        env:
+          PLUGINVAL: https://github.com/Tracktion/pluginval/releases/download/v1.0.4
+        run: |
+          set -euo pipefail
+          uname -m
+          ditto -x -k got/*.zip .
+          Ikutaro-Synth-macOS-universal-v*/install.sh
+          codesign --verify --strict --verbose=2 "$HOME/Library/Audio/Plug-Ins/Components/$PLUGIN.component"
+          curl -fsSL -o pv.zip "$PLUGINVAL/pluginval_macOS.zip"
+          unzip -oq pv.zip
+          ./pluginval.app/Contents/MacOS/pluginval --strictness-level 10 --skip-gui-tests --validate-in-process --validate "$HOME/Library/Audio/Plug-Ins/VST3/$PLUGIN.vst3"
+          auval -strict -v aumu Ikut JdSn
+
+  release:
+    needs: [version, build, intel]
+    if: startsWith(github.ref, 'refs/tags/v') || inputs.publish
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - name: Publish GitHub release
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: v${{ needs.version.outputs.version }}
+          # The commit that was built, should the tag not exist yet.
+          target_commitish: ${{ github.sha }}
+          name: Ikutaro Synth v${{ needs.version.outputs.version }}
+          draft: false
+          make_latest: "true"
+          generate_release_notes: true
+          body: |
+            | System | File | Inside |
+            |---|---|---|
+            | macOS (Apple Silicon and Intel) | `Ikutaro-Synth-macOS-universal-v${{ needs.version.outputs.version }}.zip` | Audio Unit, VST3, CLAP, `install.sh` |
+            | Windows (x86_64) | `Ikutaro-Synth-Windows-x86_64-v${{ needs.version.outputs.version }}.zip` | VST3, CLAP |
+            | Linux (x86_64) | `Ikutaro-Synth-Linux-x86_64-v${{ needs.version.outputs.version }}.tar.gz` | VST3, CLAP |
+
+            The macOS files are signed ad hoc, not notarised: see [Installing](https://github.com/${{ github.repository }}#installing).
+          files: |
+            artifacts/*.zip
+            artifacts/*.tar.gz

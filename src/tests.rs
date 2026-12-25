@@ -645,6 +645,7 @@ fn screenshots() {
     for focus in 0..7 {
         shoot(&format!("{out}/edit-{focus}.png"), window(&|d| (d.page, d.focus) = (ui::Page::Edit, focus)), &params, w, h, 1.0);
     }
+    shoot(&format!("{out}/edit.png"), window(&|d| (d.page, d.focus) = (ui::Page::Edit, 0)), &params, w, h, 2.0);
     shoot(&format!("{out}/shelves.png"), window(&|d| d.browsing = true), &params, w, h, 2.0);
     shoot(&format!("{out}/naming.png"), window(&|d| d.naming = Some("Mine".into())), &params, w, h, 1.0);
 }
