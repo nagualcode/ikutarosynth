@@ -124,7 +124,7 @@ Any bank of sixty-four that speaks the same dialect can be put in that folder an
 | Controller | What it does |
 |---|---|
 | Bender | As far as the patch says, 0 to 12 semitones |
-| CC 1 | Vibrato, or whatever the sound has put there |
+| CC 1 | Vibrato, as deep as the sound says |
 | Pressure | Vibrato, bend, brightness, level: every sound has its own opinion |
 | CC 7, CC 11 | Volume, expression. A pedal that has only ever said zero is taken for one that is not there |
 | CC 64, CC 65 | Hold, portamento |
