@@ -422,6 +422,8 @@ impl Voice {
                 (if s == 3 && to == 0 { 0 } else { base + to }, segment((to - from).abs(), t, key))
             });
             let wanted = need[i] || (i == 0 && ring);
+            // the second partial of a ring pair knows neither tremolo nor the ten steps the others rest at
+            let level = if ring && i == 1 { Line::flat(0.0) } else { m.level };
             let out = if i == 0 { &mut one[..n] } else { &mut two[..n] };
             if let Some(w) = x.pcm {
                 if x.ended || !wanted || (amp.from <= 0.0 && amp.to <= 0.0) {
@@ -445,7 +447,7 @@ impl Voice {
                 let shape = Shape {
                     phase,
                     step: x.step,
-                    level: on_top(amp, m.level, 1.0, 0.0),
+                    level: on_top(amp, level, 1.0, 0.0),
                     cutoff: on_top(filter, m.cutoff, 1.0 / 16.0, 128.0 - x.cutoff),
                     width: on_top(Line::flat(x.width), m.width, 1.0 / 64.0, 0.0),
                     resonance: x.resonance,
@@ -457,7 +459,15 @@ impl Voice {
         if ring {
             let mut last = self.partials[0].last;
             for (y, x) in two[..n].iter_mut().zip(&one[..n]) {
-                *y *= last;
+                // what is louder than full scale comes back from the other side
+                let v = *y - 2.0 * (*y * 0.5 + 0.5).floor();
+                *y = if grain {
+                    // multiplied in two halves, each of them cut off below
+                    let high = (v * 64.0).floor() / 64.0;
+                    ((last * high * partial::GRAIN).floor() + (last * (v - high) * partial::GRAIN).floor()) / partial::GRAIN
+                } else {
+                    v * last
+                };
                 last = *x;
             }
             self.partials[0].last = last;

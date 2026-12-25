@@ -30,7 +30,7 @@ VOICING = {
     "Golden Brass": (14, 1, 1, 0, 1, 5, -2, 7, 3),
     "Sweep City": (8, 0, 0, 0, 0, 3, -1, 24, 10),
     "Village Session": (3, 1, 0, 0, 3, -3, 4, 25, 19),
-    "Nightmare Door": (14, -9, 3, 4, 6, 8, -4, 15, 14),
+    "Nightmare Door": (14, 3, 6, -2, 0, 8, -4, 17, 15),
     "Intruder": (-4, 2, 1, 6, -9, 8, -4, 1, -2),
     "Detective Groove": (14, 6, -3, -5, 6, 4, -4, -24, -24),
     "Horns n Strings": (11, 0, 1, 0, 0, 2, -2, 12, 8),

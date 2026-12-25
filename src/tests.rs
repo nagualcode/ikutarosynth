@@ -271,6 +271,56 @@ fn a_program_change_is_another_sound() {
     assert_eq!(state.seen, params.sound.epochs());
 }
 
+/// The first note after a program change comes while the last sound is still on its way out. It is not lost.
+#[test]
+fn a_key_right_after_a_program_change_is_heard() {
+    let fs = 48_000.0;
+    let mut e = with(fs, sound("Two Hearts Pad"));
+    for n in [48u8, 55, 64] {
+        e.note_on(0, n, 100);
+    }
+    render(&mut e, fs, 0.5);
+    e.replace(sound("Father Piano"));
+    e.note_on(0, 72, 100);
+    e.note_on(0, 76, 100);
+    e.note_off(0, 76);
+    render(&mut e, fs, 0.02);
+    assert_eq!(e.sounding, [2, 2], "the keys pressed for the new sound");
+    let x = render(&mut e, fs, 0.3);
+    assert!(rms(&x[0]) > 0.005);
+    e.note_off(0, 72);
+    render(&mut e, fs, 3.0);
+    assert_eq!(e.sounding, [0, 0], "a key hangs");
+}
+
+/// The second partial of a ring pair is multiplied by the first: sum and difference of the two pitches, neither pitch itself.
+#[test]
+fn a_ring_pair_gives_sums_and_differences() {
+    let fs = 48_000.0;
+    let mut b = plain();
+    b.0[COMMON[0] + c::STRUCTURE] = 1;
+    b.0[COMMON[0] + c::SOUNDING] = 3;
+    b.0[COMMON[0] + c::BALANCE] = 100;
+    let (one, two) = (PARTIAL[0][0], PARTIAL[0][1]);
+    let copy: Vec<u8> = b.0[one..one + 54].to_vec();
+    b.0[two..two + 54].copy_from_slice(&copy);
+    // two sines, a fifth and a bit apart
+    b.0[one + p::CUTOFF] = 37;
+    b.0[two + p::CUTOFF] = 37;
+    b.0[two + p::COARSE] = 43;
+    let mut e = with(fs, &b);
+    e.settings.grain = false;
+    e.note_on(0, 69, 127);
+    let x = render(&mut e, fs, 1.2);
+    let size = |f: f64| {
+        let (r, i) = probe(&x[0][9600..], fs, f, 32_768);
+        20.0 * ((r * r + i * i).sqrt() / 8192.0).log10()
+    };
+    let (f1, f2) = (hertz(69.0), hertz(76.0));
+    assert!(size(f2 + f1) > -60.0 && (size(f2 + f1) - size(f2 - f1)).abs() < 3.0, "sum {:.1} dB, difference {:.1} dB", size(f2 + f1), size(f2 - f1));
+    assert!(size(f1).max(size(f2)) < size(f2 + f1) - 30.0, "the pitches themselves come through: {:.1} and {:.1} dB", size(f1), size(f2));
+}
+
 #[test]
 fn panic_silences_everything_at_once() {
     let r = driver!(Plugin)

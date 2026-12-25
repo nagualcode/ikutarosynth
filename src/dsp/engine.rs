@@ -103,8 +103,10 @@ struct Echo {
 
 pub struct Engine {
     patch: Patch,
-    /// The next sound, waiting for the old one to be silent.
+    /// The next sound, waiting for the old one to be silent, and the keys that have already been pressed and let go for it:
+    /// channel, key, velocity.
     waiting: Option<Patch>,
+    early: Vec<(u8, u8, u8)>,
     fade: f32,
     pub settings: Settings,
     halves: [Half; 2],
@@ -139,6 +141,7 @@ impl Engine {
         let mut e = Self {
             patch: Patch::blank(),
             waiting: None,
+            early: Vec::with_capacity(128),
             fade: 1.0,
             settings: Settings::default(),
             halves: [Half::new(false), Half::new(true)],
@@ -174,6 +177,7 @@ impl Engine {
         } else {
             self.waiting = Some(patch.clone());
         }
+        self.early.clear();
         self.echoes.clear();
     }
 
@@ -239,6 +243,12 @@ impl Engine {
         if velocity == 0 {
             return self.note_off(channel, key);
         }
+        if self.waiting.is_some() {
+            if self.early.len() < self.early.capacity() {
+                self.early.push((channel, key, velocity));
+            }
+            return;
+        }
         self.wake();
         let mode = self.at(t::KEY_MODE);
         if self.settings.chase && mode < 2 {
@@ -256,6 +266,12 @@ impl Engine {
     }
 
     pub fn note_off(&mut self, channel: u8, key: u8) {
+        if self.waiting.is_some() {
+            if self.early.len() < self.early.capacity() && self.early.iter().any(|e| e.1 == key) {
+                self.early.push((channel, key, 0));
+            }
+            return;
+        }
         if self.settings.chase && self.at(t::KEY_MODE) < 2 {
             self.end(0, key);
             self.chase(key, 0, false, 1);
@@ -383,6 +399,7 @@ impl Engine {
 
     pub fn all_notes_off(&mut self) {
         self.pedal = false;
+        self.early.clear();
         self.echoes.clear();
         let bias = self.settings.bias;
         for v in self.voices.iter_mut().filter(|v| matches!(v.life, Life::Held | Life::Pedal)) {
@@ -393,6 +410,7 @@ impl Engine {
     /// Silence, now.
     pub fn panic(&mut self) {
         self.pedal = false;
+        self.early.clear();
         self.echoes.clear();
         for v in self.voices.iter_mut() {
             *v = Voice::default();
@@ -572,6 +590,12 @@ impl Engine {
             && let Some(p) = self.waiting.take()
         {
             self.load(&p);
+            // (the list itself goes back where it was: nothing is allocated here)
+            let mut early = std::mem::take(&mut self.early);
+            for (channel, key, velocity) in early.drain(..) {
+                self.note_on(channel, key, velocity);
+            }
+            self.early = early;
         }
         self.now = top[0].max(top[1]);
         self.peak = [self.peak[0].max(top[0]), self.peak[1].max(top[1])];

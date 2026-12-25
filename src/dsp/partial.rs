@@ -66,7 +66,7 @@ pub struct Shape {
 }
 
 /// The smallest step of the original converters, relative to full scale.
-const GRAIN: f32 = 8192.0;
+pub const GRAIN: f32 = 8192.0;
 
 /// Fills `out` (up to `BLOCK` samples) with the wave.
 #[inline(never)]
