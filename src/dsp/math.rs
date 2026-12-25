@@ -27,7 +27,7 @@ fn split(x: f32) -> (f32, f32) {
 #[inline(always)]
 pub fn exp2(x: f32) -> f32 {
     let (f, whole) = split(x);
-    mla(f, mla(f, mla(f, mla(f, 0.009_570_104, 0.055_917_862), 0.240_247_45), 0.693_121_8), 0.999_999_26) * whole
+    mla(f, mla(f, mla(f, mla(f, 0.009_570_104, 0.055_917_862), 0.240_247_45), 0.693_121_8), 0.999_999_3) * whole
 }
 
 /// The same to 0.0007 dB.
@@ -62,7 +62,7 @@ pub fn cos_turn(x: f32) -> f32 {
 #[inline(always)]
 pub fn sin_quarter(x: f32) -> f32 {
     let z = x * x;
-    x * mla(z, mla(z, mla(z, -0.004_333_095, 0.079_434_344), -0.645_892_85), 1.570_791)
+    x * mla(z, mla(z, mla(z, -0.004_333_095, 0.079_434_34), -0.645_892_85), 1.570_791)
 }
 
 /// sin(2 pi x) for x between -1/4 and 1/4.

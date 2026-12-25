@@ -207,14 +207,21 @@ pub fn pill(pt: &Painter, r: Rect, stops: &[(f32, Color32)], alpha: f32) {
     pt.add(Shape::mesh(m));
 }
 
+/// Into how many straight pieces a part of a circle has to be cut for nobody to see them.
+fn pieces(r: f32, turns: f32) -> usize {
+    (8.0 * r.max(1.0).sqrt() * turns).ceil().clamp(8.0, 200.0) as usize
+}
+
 /// Rings of colour around a point: (radius, colour), from the inside out. Between two of them the colour runs.
 /// `arc` is the part of the circle that is drawn, in turns from the right, clockwise.
 pub fn rings(pt: &Painter, c: Pos2, stops: &[(f32, Color32)], arc: (f32, f32)) {
-    const N: usize = 96;
+    let n = pieces(stops.iter().fold(0.0, |m, s| s.0.max(m)), arc.1 - arc.0);
     let mut m = Mesh::default();
     let w = stops.len() as u32;
-    for i in 0..=N {
-        let a = TAU * lerp(arc.0, arc.1, i as f32 / N as f32);
+    m.reserve_vertices((n + 1) * stops.len());
+    m.reserve_triangles(2 * n * (stops.len() - 1));
+    for i in 0..=n {
+        let a = TAU * lerp(arc.0, arc.1, i as f32 / n as f32);
         let d = vec2(a.cos(), a.sin());
         for (r, col) in stops {
             m.colored_vertex(c + d * *r, *col);
@@ -233,6 +240,9 @@ pub fn rings(pt: &Painter, c: Pos2, stops: &[(f32, Color32)], arc: (f32, f32)) {
 /// A luminous rim: blue inside, and at the very edge the light comes apart.
 pub fn rim(pt: &Painter, c: Pos2, r: f32, glow: f32, arc: (f32, f32)) {
     let g = glow.clamp(0.0, 1.0);
+    if g < 0.012 {
+        return;
+    }
     let t = (0.05 * r).clamp(1.0, 7.0);
     let none = Color32::TRANSPARENT;
     rings(
@@ -262,7 +272,7 @@ pub enum Form {
 
 fn corners(form: Form, c: Pos2, r: f32, turn: f32) -> Vec<Pos2> {
     let (n, first) = match form {
-        Form::Circle => (72, 0.0),
+        Form::Circle => (pieces(r, 1.0), 0.0),
         Form::Square => (4, 0.125),
         Form::Triangle => (3, -0.25),
     };
@@ -285,7 +295,7 @@ pub fn form(pt: &Painter, form: Form, c: Pos2, r: f32, turn: f32, light: Vec2, s
     // the distance from the centre to a side: what one pixel of soft edge is measured by
     let side = reach * (PI / p.len() as f32).cos();
     let shade = |q: Pos2, a: f32| fade(along(stops, 0.5 + 0.5 * (q - c).dot(light) / reach), a * alpha);
-    let steps = if form == Form::Circle { 1 } else { 12 };
+    let steps = if form == Form::Circle { 1 } else { (0.3 * r).clamp(3.0, 12.0) as usize };
     let mut outline = Vec::with_capacity(p.len() * steps);
     for i in 0..p.len() {
         for j in 0..steps {
@@ -296,8 +306,10 @@ pub fn form(pt: &Painter, form: Form, c: Pos2, r: f32, turn: f32, light: Vec2, s
     let edge = 1.0 - 0.5 / side;
     let rows = [0.2 * edge, 0.4 * edge, 0.6 * edge, 0.8 * edge, edge, 1.0 + 0.5 / side];
     let mut m = Mesh::default();
-    m.colored_vertex(c, shade(c, 1.0));
     let n = outline.len() as u32;
+    m.reserve_vertices(1 + rows.len() * outline.len());
+    m.reserve_triangles((2 * rows.len() - 1) * outline.len());
+    m.colored_vertex(c, shade(c, 1.0));
     for (i, row) in rows.iter().enumerate() {
         for q in &outline {
             let v = c + (*q - c) * *row;

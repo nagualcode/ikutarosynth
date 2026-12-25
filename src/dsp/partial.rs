@@ -88,7 +88,7 @@ fn geometric(from: f32, ratio: f32) -> Buf {
         four * four
     };
     let mut out = [0.0; BLOCK];
-    for piece in out.chunks_exact_mut(LANES) {
+    for piece in out.as_chunks_mut::<LANES>().0 {
         for (o, l) in piece.iter_mut().zip(&mut lane) {
             *o = *l;
             *l *= far;

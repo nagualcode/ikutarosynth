@@ -131,10 +131,17 @@ pub fn portrait(b: &Patch, half: usize, i: usize, cutoff: i32, resonance: i32, p
             return Portrait::Bars(bars(q[p::PCM]));
         }
         let mem = &waves::words()[w.start as usize..(w.start + w.len) as usize];
-        // the waves of one note repeat every 256 words
+        // the waves of one note repeat every 256 words; a hand would not draw every ripple of them
         let show = (128 * periods).min(mem.len());
-        let top = mem[..show].iter().map(|v| f32::from(v.unsigned_abs())).fold(1.0, f32::max);
-        return Portrait::Line((0..n).map(|k| f32::from(mem[k * show / n]) / top).collect());
+        let wide = show / 48;
+        let y: Vec<f32> = (0..n)
+            .map(|k| {
+                let at = k * show / n;
+                (0..=wide).map(|i| f32::from(mem[(at + mem.len() + i - wide / 2) % mem.len()])).sum()
+            })
+            .collect();
+        let top = y.iter().fold(1.0f32, |m, v| m.max(v.abs()));
+        return Portrait::Line(y.into_iter().map(|v| v / top).collect());
     }
     let x = (((q[p::CUTOFF] as i32 + 27 + cutoff) * 2 - 128) as f32 / 16.0 + laws::byte(q[p::TVF_DEPTH]) as f32 / 200.0).clamp(0.0, 5.5);
     let mut out = Vec::with_capacity(n);
