@@ -7,6 +7,30 @@ pub fn mla(a: f32, b: f32, c: f32) -> f32 {
     if cfg!(any(target_arch = "aarch64", target_feature = "fma")) { a.mul_add(b, c) } else { a * b + c }
 }
 
+/// The smaller of two numbers that are numbers, in one instruction everywhere.
+#[inline(always)]
+pub fn least(a: f32, b: f32) -> f32 {
+    if cfg!(target_arch = "aarch64") {
+        a.min(b)
+    } else if a < b {
+        a
+    } else {
+        b
+    }
+}
+
+/// The larger one.
+#[inline(always)]
+pub fn most(a: f32, b: f32) -> f32 {
+    if cfg!(target_arch = "aarch64") {
+        a.max(b)
+    } else if a > b {
+        a
+    } else {
+        b
+    }
+}
+
 /// Towards zero. Only for numbers an `i32` can hold, which is all there is in here: a plain cast would check.
 #[inline(always)]
 pub fn int(x: f32) -> i32 {

@@ -10,7 +10,7 @@
 //! straight line in the exponent is a constant ratio from one sample to the next, so the power is worked out at the two
 //! ends of a block only, and in between it is multiplied.
 
-use super::math::{exp2, exp2_rough, int, mla, odd, sin_quarter};
+use super::math::{exp2, exp2_rough, int, least, mla, most, odd, sin_quarter};
 
 /// The stretch computed in one go: a millisecond.
 pub const BLOCK: usize = 32;
@@ -98,60 +98,91 @@ fn geometric(from: f32, ratio: f32) -> Buf {
 }
 
 /// Fills `out` with the wave. The lines of `s` run over the first `n` samples and go on as they were after that.
+///
+/// In two passes, because everything at once needs more numbers in hand than a processor has registers. Decisions that
+/// hold for the whole block are taken outside of the loops, so that the loops themselves have none.
 #[inline(never)]
 pub fn wave(out: &mut Buf, s: &Shape, n: usize, grain: bool) {
-    // Two decisions are taken outside the loop, so that the loop itself has none.
-    match (s.saw, grain) {
-        (true, true) => draw::<true, true>(out, s, n),
-        (true, false) => draw::<true, false>(out, s, n),
-        (false, true) => draw::<false, true>(out, s, n),
-        (false, false) => draw::<false, false>(out, s, n),
+    let mut at = Place { quarters: [0.0; BLOCK], left: [0.0; BLOCK], fall: [0.0; BLOCK], gain: [0.0; BLOCK] };
+    let (low, high) = (s.cutoff.from.min(s.cutoff.to), s.cutoff.from.max(s.cutoff.to));
+    match (s.saw, low >= 0.0 && high < 6.999) {
+        (true, true) => at.walk::<true, true>(s, n),
+        (true, false) => at.walk::<true, false>(s, n),
+        (false, true) => at.walk::<false, true>(s, n),
+        (false, false) => at.walk::<false, false>(s, n),
+    }
+    match (low >= 1.0, grain) {
+        (true, true) => at.draw::<true, true>(out, s, n),
+        (true, false) => at.draw::<true, false>(out, s, n),
+        (false, true) => at.draw::<false, true>(out, s, n),
+        (false, false) => at.draw::<false, false>(out, s, n),
     }
 }
 
-#[inline(always)]
-fn draw<const SAW: bool, const GRAINY: bool>(out: &mut Buf, s: &Shape, n: usize) {
-    let per = 1.0 / n.max(1) as f32;
-    let Resonance { gain, decay } = s.resonance;
-    let along = |l: Line, scale: f32, less: f32| geometric(exp2(l.from * scale - less), if l.from == l.to { 1.0 } else { exp2((l.to - l.from) * per * scale) });
-    let levels = along(Line { from: s.level.from.max(0.0), to: s.level.to.max(0.0) }, 1.0 / 16.0, 16.0);
-    let quarters = along(s.cutoff, 1.0, -2.0);
-    let widths = along(Line { from: s.width.from.max(0.0), to: s.width.to.max(0.0) }, -1.0, 1.0);
-    // the first stretch is never shorter than its two quarters
-    let shortest = along(s.cutoff, -1.0, 1.0);
-    let (cut, slope) = (s.cutoff.from, (s.cutoff.to - s.cutoff.from) * per);
-    for i in 0..BLOCK {
-        let t = RAMP[i];
-        // below its own pitch a sine can only get quieter: 12 dB per octave
-        let under = (quarters[i] * 0.25).min(1.0);
-        let g = levels[i] * (under * under);
-        let k = quarters[i].clamp(4.0, 511.6);
-        let d = widths[i].max(shortest[i]).min(0.5);
-        let th = mla(s.step, t, s.phase);
-        let th = th - int(th) as f32;
-        // which of the two stretches: where it began, where it ends, its sign
-        let second = th >= d;
-        let (a, b, sign, fall) = if second { (d, 1.0, -1.0, decay[1]) } else { (0.0, d, 1.0, decay[0]) };
-        let u = (th - a) * k;
-        let v = ((b - th) * k).min(1.0);
-        let edge = sin_quarter(u.min(v));
-        // the ring that the edge at `a` sets off, held back where the next edge begins
-        let w = mla(u, 0.25, 0.25);
-        let r = odd(0.25 - (w - int(w) as f32 - 0.5).abs());
-        let r = if u < 1.0 { r * r } else { r };
-        let hush = sin_quarter(v);
-        // a sine has no edges, and nothing to ring
-        let strong = gain * sin_quarter(mla(slope, t, cut).clamp(0.0, 1.0));
-        let y = mla(strong * r * (hush * hush), exp2_rough((u * fall).max(-40.0)), edge);
-        let mut y = sign * y * g;
-        if SAW {
-            // the cosine of the phase
-            y *= odd((th - 0.5).abs() - 0.25);
+/// Where every sample of a block stands between two edges.
+struct Place {
+    /// Quarter sines since the last edge, and to the next one but no more than one.
+    quarters: Buf,
+    left: Buf,
+    /// How far a ring has died away since, as a power of two.
+    fall: Buf,
+    /// The level, with the sign of the stretch, and for a saw with the cosine of the phase.
+    gain: Buf,
+}
+
+impl Place {
+    #[inline(always)]
+    fn walk<const SAW: bool, const INSIDE: bool>(&mut self, s: &Shape, n: usize) {
+        let per = 1.0 / n.max(1) as f32;
+        let along = |l: Line, scale: f32, less: f32| geometric(exp2(l.from * scale - less), if l.from == l.to { 1.0 } else { exp2((l.to - l.from) * per * scale) });
+        let positive = |l: Line| Line { from: l.from.max(0.0), to: l.to.max(0.0) };
+        let levels = along(positive(s.level), 1.0 / 16.0, 16.0);
+        let quarters = along(s.cutoff, 1.0, -2.0);
+        let widths = along(positive(s.width), -1.0, 1.0);
+        // the first stretch is never shorter than its two quarters
+        let shortest = along(s.cutoff, -1.0, 1.0);
+        let decay = s.resonance.decay;
+        let Self { quarters: us, left: vs, fall: falls, gain: gains } = self;
+        for i in 0..BLOCK {
+            let (k, g) = if INSIDE {
+                (quarters[i], levels[i])
+            } else {
+                // below its own pitch a sine can only get quieter: 12 dB per octave
+                let under = least(quarters[i] * 0.25, 1.0);
+                (least(most(quarters[i], 4.0), 511.6), levels[i] * (under * under))
+            };
+            let d = least(most(widths[i], shortest[i]), 0.5);
+            let th = mla(s.step, RAMP[i], s.phase);
+            let th = th - int(th) as f32;
+            // which of the two stretches: where it began, where it ends, its sign
+            let second = th >= d;
+            let (a, b) = if second { (d, 1.0) } else { (0.0, d) };
+            let g = if second { -g } else { g };
+            let u = (th - a) * k;
+            us[i] = u;
+            vs[i] = least((b - th) * k, 1.0);
+            falls[i] = u * if second { decay[1] } else { decay[0] };
+            gains[i] = if SAW { g * odd((th - 0.5).abs() - 0.25) } else { g };
         }
-        if GRAINY {
-            y = int(y * GRAIN) as f32 / GRAIN;
+    }
+
+    #[inline(always)]
+    fn draw<const OPEN: bool, const GRAINY: bool>(&self, out: &mut Buf, s: &Shape, n: usize) {
+        let gain = s.resonance.gain;
+        let (cut, slope) = (s.cutoff.from, (s.cutoff.to - s.cutoff.from) / n.max(1) as f32);
+        for i in 0..BLOCK {
+            let (u, v) = (self.quarters[i], self.left[i]);
+            let edge = sin_quarter(least(u, v));
+            // the ring that the last edge has set off, held back where the next one begins
+            let w = mla(u, 0.25, 0.25);
+            let r = odd(0.25 - (w - int(w) as f32 - 0.5).abs());
+            let r = if u < 1.0 { r * r } else { r };
+            let hush = sin_quarter(v);
+            // a sine has no edges, and nothing to ring
+            let strong = if OPEN { gain } else { gain * sin_quarter(least(most(mla(slope, RAMP[i], cut), 0.0), 1.0)) };
+            let y = mla(strong * r * (hush * hush), exp2_rough(most(self.fall[i], -40.0)), edge) * self.gain[i];
+            out[i] = if GRAINY { int(y * GRAIN) as f32 / GRAIN } else { y };
         }
-        out[i] = y;
     }
 }
 
