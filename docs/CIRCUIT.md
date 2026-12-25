@@ -174,25 +174,34 @@ The other shelves allude to kinds of music rather than to records.
 ## 10. The engine as a program
 
 - 32 samples at a time, on a grid of its own, so that the output does not depend on the host's buffer. A key is heard one millisecond after the block it was pressed in, always the same millisecond.
-- Everything the formula of §3 takes as a power of two is a straight line in the exponent, so it is worked out at the two ends of a block and multiplied in between. No branch, no table and no library call is left inside the loop, and the compiler does four samples at once.
+- Everything the formula of §3 takes as a power of two is a straight line in the exponent, so it is worked out at the two ends of a block and multiplied in between. No branch, no table and no library call is left inside the loops, and the compiler does four samples at once. Two short loops instead of a long one, because a processor has 16 or 32 registers and not 40.
 - A tone without voices, a chorus or a reverb that is turned all the way down, and a partial that the original's 14 bits would leave nothing of, are not computed. After half a second below −120 dB the engine sleeps, and gives exact zeros.
 - The filter table for a rate exists once for all instances, the wave memory once for all processes.
 
-What that did, in per cent of one core of a 2.3 GHz server processor at 48 kHz (best of several runs, no AVX):
+What that did, in per cent of one core, at 48 kHz:
+
+| | Apple M1 | Intel Mac | 2.3 GHz server |
+|---|---|---|---|
+| *Glass Kingdom*, 16 voices | 1.78 → 0.42 | 4.17 → 1.01 | 1.91 → 0.56 |
+| *Machine Rain Dance*, 16 voices | 1.07 → 0.36 | 2.57 → 0.89 | 1.19 → 0.48 |
+| *Two Hearts Pad*, 64 voices | 6.55 → 1.25 | 13.7 → 3.04 | 6.79 → 1.68 |
+| Four drawn partials, 16 voices | 0.49 | 1.21 | 3.15 → 0.72 |
+| Four remembered partials, 16 voices | 0.36 | 0.88 | 0.64 → 0.45 |
+| Only the reverb's tail | 0.09 | 0.33 | 0.35 → 0.16 |
+| Asleep | 0 | 0 | 0 |
+
+(The two Macs are those of the test service, shared with others; each number is the best of several runs. Where there is one number, the time before was not taken on that machine.)
 
 | | Before | After |
 |---|---|---|
-| Two tones, four drawn partials, 16 voices | 3.15 | 0.81 |
-| *Glass Kingdom*, 16 voices | 1.91 | 0.61 |
-| *Machine Rain Dance*, 16 voices | 1.19 | 0.51 |
-| Four remembered partials, 16 voices | 0.64 | 0.45 |
-| 64 voices | 6.79 | 1.87 |
-| Only the reverb's tail | 0.35 | 0.16 |
-| Asleep | 0 | 0 |
 | Memory of an instance at 44.1 kHz | 273 kB | 188 kB, and 84 kB once for all |
-| First instance at 44.1 kHz | 100 ms | 13 ms |
+| Starting the first instance at 44.1 kHz | 100 ms | 13 ms |
+| Starting the next one | 100 ms, unless one was running | 0.04 ms |
+| A frame of the panel, before the graphics card | 0.41 ms | 0.30 ms |
 
 The sound before subtracted from the sound after, all 128 sounds, a chord and its release: −77 dB in the median, −65 dB at worst. The largest single difference is 0.0003 of full scale, about the grain of the original's own words.
+
+**Checked on Macs** (Apple Silicon and Intel, macOS 15), by the workflow in `.github/`: `auval -strict` and pluginval at strictness 10 pass. The Audio Unit on an M1 and the VST3 on Linux play the same chord to −111 dB.
 
 ## 11. Sources
 
